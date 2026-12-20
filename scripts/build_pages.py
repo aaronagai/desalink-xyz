@@ -33,13 +33,11 @@ BUSINESS = {
     "url": f"{SITE}/",
     "logo": f"{SITE}/icon-512.png",
     "image": f"{SITE}/images/og-image.jpg",
-    "telephone": "+60128871906",
-    "email": "hello@desalink.xyz",
     "address": {"@type": "PostalAddress", "streetAddress": "Level 23, Menara Exchange 106, Lingkaran TRX, Tun Razak Exchange",
                 "addressLocality": "Kuala Lumpur", "postalCode": "55188", "addressCountry": "MY"},
     "areaServed": [{"@type": "State", "name": "Sarawak"}, {"@type": "Country", "name": "Malaysia"}],
     "knowsAbout": ["Starlink", "Satellite internet", "Rural broadband"],
-    "contactPoint": {"@type": "ContactPoint", "telephone": "+60128871906", "contactType": "customer service",
+    "contactPoint": {"@type": "ContactPoint", "contactType": "customer service",
                      "areaServed": "MY", "availableLanguage": ["English", "Malay"]},
     "makesOffer": {"@type": "Offer", "itemOffered": {"@type": "Service", "name": "Starlink installation",
                    "serviceType": "Satellite internet installation", "areaServed": {"@type": "State", "name": "Sarawak"}}},
@@ -72,8 +70,8 @@ def replace_once(s, pattern, new, flags=re.S):
 
 def faq_section(items, lang="en", heading=None, meta=None):
     t = {
-        "en": ("Starlink in Malaysia", "Questions, answered", "Can't find what you need?", "Message us on WhatsApp"),
-        "ms": ("Starlink di Malaysia", "Soalan lazim", "Tidak jumpa jawapan anda?", "Hantar mesej di WhatsApp"),
+        "en": ("Starlink in Malaysia", "Questions, answered"),
+        "ms": ("Starlink di Malaysia", "Soalan lazim"),
     }[lang]
     rows = "\n".join(f'''        <details class="faq__item">
           <summary class="faq__q">{html.escape(q)}<span class="faq__icon" aria-hidden="true"></span></summary>
@@ -85,7 +83,6 @@ def faq_section(items, lang="en", heading=None, meta=None):
       <div class="faq__head">
         <span class="meta">{meta or t[0]} <i></i> {label}</span>
         <h2 class="h2">{heading or t[1]}</h2>
-        <p class="muted">{t[2]} <a href="https://wa.me/60128871906" target="_blank" rel="noopener" class="textlink">{t[3]}</a></p>
       </div>
       <div class="faq__list">
 {rows}
@@ -151,9 +148,7 @@ def footer(lang="en"):
         </div>
         <div class="footer__col">
           <h4>{L["support"]}</h4>
-          <a href="{home}#support">{L["contact"]}</a>
           <a href="{home}#faq">{L["faq"]}</a>
-          <a href="https://wa.me/60128871906" target="_blank" rel="noopener">WhatsApp</a>
           {L["lang_link"]}
         </div>
         <div class="footer__col footer__col--entities">
@@ -210,7 +205,6 @@ MS = [
     ('<a href="#reliable">Service</a>', '<a href="#reliable">Perkhidmatan</a>'),
     ('<a href="#how-it-works">How it works</a>', '<a href="#how-it-works">Cara ia berfungsi</a>'),
     ('<a href="#faq">FAQ</a>', '<a href="#faq">Soalan lazim</a>'),
-    ('<a href="#support">Support</a>', '<a href="#support">Sokongan</a>'),
     ('<a href="/ms" hreflang="ms" lang="ms" class="nav__lang">BM</a>', '<a href="/" hreflang="en" lang="en" class="nav__lang">EN</a>'),
     ('class="btn btn--dark nav__cta">Check availability</a>', 'class="btn btn--dark nav__cta">Semak liputan</a>'),
     ('aria-label="Toggle menu"', 'aria-label="Buka menu"'),
@@ -219,7 +213,6 @@ MS = [
     ('class="mobile-menu__link">How it works</a>', 'class="mobile-menu__link">Cara ia berfungsi</a>'),
     ('class="mobile-menu__link">FAQ</a>', 'class="mobile-menu__link">Soalan lazim</a>'),
     ('class="mobile-menu__link">Order</a>', 'class="mobile-menu__link">Tempah</a>'),
-    ('class="mobile-menu__link">Support</a>', 'class="mobile-menu__link">Sokongan</a>'),
     ('<a href="/ms" hreflang="ms" lang="ms" class="mobile-menu__link">Bahasa Malaysia</a>', '<a href="/" hreflang="en" lang="en" class="mobile-menu__link">English</a>'),
     # hero
     ('style="--n:0">Authorised Starlink installer</span>', 'style="--n:0">Pemasang Starlink yang sah</span>'),
@@ -299,13 +292,6 @@ MS = [
     (" of 5\"", " daripada 5\""),
     ("Enter your 5-digit postcode.", "Masukkan poskod 5 digit anda."),
     ('<span class="btn__label">Check availability</span>', '<span class="btn__label">Semak liputan</span>'),
-    # support
-    ("We're here to help", "Kami sedia membantu"),
-    ('tile__num--sm">Call</span>', 'tile__num--sm">Telefon</span>'),
-    ("Mon–Fri <i></i> 8am–6pm MYT", "Isnin–Jumaat <i></i> 8 pagi–6 petang MYT"),
-    ('tile__num--sm">Email</span>', 'tile__num--sm">E-mel</span>'),
-    ("Response <i></i> Within 24 hours", "Maklum balas <i></i> Dalam 24 jam"),
-    ("Available <i></i> 7 days a week", "Tersedia <i></i> 7 hari seminggu"),
 ]
 
 
@@ -325,7 +311,6 @@ NAV = '''  <nav class="nav" id="navbar">
       <a href="/#fleet">Terminal</a>
       <a href="/#how-it-works">How it works</a>
       <a href="/#faq">FAQ</a>
-      <a href="/#support">Support</a>
       <a href="/ms" hreflang="ms" lang="ms" class="nav__lang">BM</a>
     </div>
     <a href="#order" class="btn btn--dark nav__cta">Check availability</a>
@@ -340,7 +325,6 @@ NAV = '''  <nav class="nav" id="navbar">
     <a href="/starlink-price-malaysia" class="mobile-menu__link">Pricing</a>
     <a href="/#faq" class="mobile-menu__link">FAQ</a>
     <a href="#order" class="mobile-menu__link">Order</a>
-    <a href="/#support" class="mobile-menu__link">Support</a>
     <a href="/ms" hreflang="ms" lang="ms" class="mobile-menu__link">Bahasa Malaysia</a>
   </div>'''
 
@@ -478,7 +462,6 @@ def page(p, kind):
         <p class="article__lead hero__line" style="--n:2">{p["lead"]}</p>
         <div class="hero__actions article__actions hero__line" style="--n:3">
           <a href="#order" class="btn btn--dark">Check availability</a>
-          <a href="https://wa.me/60128871906" target="_blank" rel="noopener" class="btn btn--ghost">WhatsApp us</a>
         </div>
       </header>
 {media}
