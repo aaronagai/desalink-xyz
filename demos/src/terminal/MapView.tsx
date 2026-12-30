@@ -3,12 +3,13 @@ import { Minus, Navigation, Plus } from 'lucide-react'
 import { DISTRICT, RIVERS, ROADS_MAJOR, ROADS_MINOR, TOWN, VIEW, ZONES } from './geo'
 import { T, VILLAGES, coords, shortName, zoneOf, type Filter, type Status, type Village } from './model'
 
+// The flat map, for browsers that cannot draw the 3D one (Map3D.tsx).
 // Every village on one map: Serian's real outline, rivers and roads over its
 // terrain, in greys. White dots are online, red rings have no coverage, blue
 // is scheduled. Drag to pan, scroll to zoom, click a zone or a village. The
 // open village gets the house marker and a beam from above.
 
-type Props = {
+export type MapProps = {
   zoneId: string | null
   villageId: string | null
   filter: Filter
@@ -22,7 +23,7 @@ type Props = {
 }
 const HOME = { k: 1, x: 0, y: 0 }
 
-export const MapView = memo(function MapView({ zoneId, villageId, filter, statuses, hero, target, onZone, onVillage }: Props) {
+export const MapView = memo(function MapView({ zoneId, villageId, filter, statuses, hero, target, onZone, onVillage }: MapProps) {
   const box = useRef<HTMLDivElement>(null)
   const [size, setSize] = useState({ w: 900, h: 760 })
   const [view, setView] = useState(HOME)

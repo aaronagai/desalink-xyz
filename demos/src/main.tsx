@@ -35,6 +35,9 @@ function openTerminal() {
   el.id = 'terminalApp'
   document.body.appendChild(el)
   document.documentElement.style.overflow = 'hidden'
+  // The browser's own bars go black with the app
+  const bars = [...document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')].map((m) => [m, m.content] as const)
+  bars.forEach(([m]) => (m.content = '#000000'))
   terminalRoot = createRoot(el)
   terminalRoot.render(
     <TerminalApp
@@ -43,6 +46,7 @@ function openTerminal() {
         terminalRoot = null
         el.remove()
         document.documentElement.style.overflow = ''
+        bars.forEach(([m, c]) => (m.content = c))
         opener?.focus({ preventScroll: true })
       }}
     />,

@@ -1,12 +1,13 @@
+import { createPortal } from 'react-dom'
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Activity, ArrowDownUp, Check, ChevronLeft, ChevronRight, ClipboardList, Gauge, Globe, House, MapPin, ScanLine, Search, Wifi, WifiOff, X } from 'lucide-react'
+import { ArrowDownUp, ChartNoAxesColumnIncreasing, Check, ChevronLeft, ChevronRight, ClipboardList, Gauge, Globe, House, MapPin, ScanLine, Search, Wifi, WifiOff, X } from 'lucide-react'
 import { ZONES } from './geo'
 import {
   STEP, T, VILLAGES, coords, fmt, mean, median, rangeOf, sample, series, showVal, unitOf, villageOf, zoneOf,
   type Filter, type Metric, type Screen, type Status, type Village,
 } from './model'
-import { DishArt, MarsArt } from './art'
-import { MapView } from './MapView'
+import { Dish, warmDish } from './kit'
+import { Map3D } from './Map3D'
 import './app.css'
 
 // The Desalink Terminal, laid out like the Starlink app: a black column of
@@ -30,7 +31,6 @@ type Ctx = {
   send: () => void
   finish: () => void
   close?: () => void
-  map: (hero: boolean) => ReactNode
 }
 const C = createContext<Ctx>(null as unknown as Ctx)
 const use = () => useContext(C)
@@ -158,58 +158,52 @@ function Page({ title, id, children }: { title: string; id: string; children: Re
         <h2>{title}<small>{id}</small></h2>
         <CloseBtn />
       </header>
-      <div className="tm-body">{children}</div>
+      <div className="tm-body tm-long">{children}</div>
     </div>
   )
 }
-// A page with a picture behind it that dims and blurs as the content scrolls over
+// A page with a picture behind it that dims as the content scrolls over. The
+// picture sits inside the scroller, so a swipe that starts on it still scrolls
+// the page natively; sideways drags turn it.
 function HeroPage({ kicker, title, status, art, tall, onKicker, isBack, children }: {
   kicker: string; title: string; status: Status; art: ReactNode; tall?: boolean; onKicker?: () => void; isBack?: boolean; children: ReactNode
 }) {
   const { back } = use()
   const root = useRef<HTMLDivElement>(null)
-  // The phone's map sits outside the scroller, so swipes that start on it are passed along
-  const touch = useRef(0)
-  const nudge = (dy: number) => root.current!.querySelector('.tm-scroll')!.scrollBy(0, dy)
   return (
     <div className="tm-heropage" ref={root} data-tall={tall || undefined}>
-      <div
-        className="tm-hero"
-        {...(tall && {
-          onWheel: (e: React.WheelEvent) => nudge(e.deltaY),
-          onTouchStart: (e: React.TouchEvent) => (touch.current = e.touches[0]!.clientY),
-          onTouchMove: (e: React.TouchEvent) => (nudge(touch.current - e.touches[0]!.clientY), (touch.current = e.touches[0]!.clientY)),
-        })}
-      >
-        {art}
-      </div>
-      <div className="tm-scroll" onScroll={(e) => root.current!.style.setProperty('--p', String(Math.min(1, e.currentTarget.scrollTop / 200)))}>
-        <header className="tm-status">
-          {isBack && <button type="button" className="tm-icon" data-focus onClick={back} aria-label={T.back}><ChevronLeft {...icon} size={22} /></button>}
-          <div className="tm-status__t">
-            {onKicker ? <button type="button" className="tm-kicker" onClick={onKicker}>{kicker}<ChevronRight size={16} strokeWidth={1.6} /></button> : <span className="tm-kicker">{kicker}</span>}
-            <h2>{title}<i data-status={status} /></h2>
-          </div>
-          <CloseBtn />
-        </header>
-        <div className="tm-hero__gap" aria-hidden />
-        <div className="tm-body tm-body--hero">{children}</div>
+      <div className="tm-scroll" onScroll={(e) => root.current!.style.setProperty('--p', String(Math.max(0, Math.min(1, e.currentTarget.scrollTop / 200))))}>
+        <div className="tm-long">
+          <div className="tm-hero">{art}</div>
+          <header className="tm-status">
+            {isBack && <button type="button" className="tm-icon" data-focus onClick={back} aria-label={T.back}><ChevronLeft {...icon} size={22} /></button>}
+            <div className="tm-status__t">
+              {onKicker ? <button type="button" className="tm-kicker" onClick={onKicker}>{kicker}<ChevronRight size={16} strokeWidth={1.6} /></button> : <span className="tm-kicker">{kicker}</span>}
+              <h2>{title}<i data-status={status} /></h2>
+            </div>
+            <CloseBtn />
+          </header>
+          <div className="tm-hero__gap" aria-hidden />
+          <div className="tm-body tm-body--hero">{children}</div>
+        </div>
       </div>
     </div>
   )
 }
+// Where the one map sits on a phone; the app moves it to the page showing
+const MapSlot = () => <div className="tm-slot" data-map-slot />
 
 /* ---------- Pages ---------- */
 
 function HomePage() {
-  const { go, statuses, plan, narrow, map, setFilter } = use()
+  const { go, statuses, plan, narrow, setFilter } = use()
   const c = coverageOf(VILLAGES, statuses)
   const planHomes = VILLAGES.filter((v) => plan.includes(v.id)).reduce((n, v) => n + v.homes, 0)
   return (
-    <HeroPage kicker={T.district} title={T.online} status="connected" art={narrow ? map(true) : <DishArt lit />} tall={narrow} onKicker={() => go({ k: 'zones' })}>
+    <HeroPage kicker={T.district} title={T.online} status="connected" art={narrow ? <MapSlot /> : <Dish mood="lit" arrive label={T.turnDish} />} tall={narrow} onKicker={() => go({ k: 'zones' })}>
       <div className="tm-two"><MetricCard m="ping" v={null} /><MetricCard m="latency" v={null} /></div>
       <Rows>
-        <Row i={<Activity {...icon} />} label={T.statistics} onClick={() => go({ k: 'stats' })} />
+        <Row i={<ChartNoAxesColumnIncreasing {...icon} />} label={T.statistics} onClick={() => go({ k: 'stats' })} />
         <Row i={<Wifi {...icon} />} label={T.villages} sub={`${VILLAGES.length} ${T.village}`} onClick={() => (setFilter('all'), go({ k: 'villages' }))} />
         <Row i={<ScanLine {...icon} />} label={T.coverage} sub={`${c.pct}% · ${ZONES.length} ${T.zones}`} onClick={() => go({ k: 'zones' })} />
         <Row i={<ClipboardList {...icon} />} label={T.plan} dot={plan.length > 0} sub={plan.length ? `${plan.length} ${T.village} · ${fmt(planHomes)} ${T.homes}` : T.planEmpty} onClick={() => go({ k: 'plan' })} />
@@ -259,7 +253,7 @@ function Pair({ a, b }: { a: [string, string, string]; b: [string, string, strin
 }
 
 function ZonePage({ id }: { id: string }) {
-  const { statuses, narrow, map } = use()
+  const { statuses, narrow } = use()
   const z = zoneOf(id)!
   const vs = useMemo(() => VILLAGES.filter((v) => v.zone === id).sort((a, b) => (a.status === 'none' ? 0 : 1) - (b.status === 'none' ? 0 : 1) || a.name.localeCompare(b.name)), [id])
   const c = coverageOf(vs, statuses)
@@ -269,7 +263,7 @@ function ZonePage({ id }: { id: string }) {
       <div className="tm-items">{vs.map((v) => <VillageCard key={v.id} v={v} />)}</div>
     </>
   )
-  if (narrow) return <HeroPage kicker={T.district} title={z.name} status={c.none ? 'none' : 'connected'} art={map(true)} tall isBack>{body}</HeroPage>
+  if (narrow) return <HeroPage kicker={T.district} title={z.name} status={c.none ? 'none' : 'connected'} art={<MapSlot />} tall isBack>{body}</HeroPage>
   return <Page title={z.name} id={`${vs.length} ${T.village}`}>{body}</Page>
 }
 
@@ -302,7 +296,7 @@ function VillagePage({ id }: { id: string }) {
   const inPlan = plan.includes(id)
   const on = st === 'connected'
   return (
-    <HeroPage kicker={v.name} title={statusText(st)} status={st} art={st === 'none' ? <MarsArt /> : <DishArt lit={on} />} isBack>
+    <HeroPage kicker={v.name} title={statusText(st)} status={st} art={<Dish mood={on ? 'lit' : st === 'none' ? 'red' : 'dim'} label={T.turnDish} />} isBack>
       {on && <div className="tm-two"><MetricCard m="ping" v={v} /><MetricCard m="latency" v={v} /></div>}
       {st === 'none' && (
         <div className="tm-box tm-box--solid">
@@ -314,7 +308,7 @@ function VillagePage({ id }: { id: string }) {
       )}
       {st === 'scheduled' && <div className="tm-box tm-box--solid"><h3>{T.soonTitle}</h3><p>{T.onSite}</p></div>}
       <Rows>
-        <Row i={<Activity {...icon} />} label={T.statistics} sub={on ? undefined : T.unavailable} off={!on} onClick={() => go({ k: 'stats', v: id })} />
+        <Row i={<ChartNoAxesColumnIncreasing {...icon} />} label={T.statistics} sub={on ? undefined : T.unavailable} off={!on} onClick={() => go({ k: 'stats', v: id })} />
         <Row i={<Gauge {...icon} />} label={T.speedTest} sub={on ? `${v.mbps} Mbps` : T.unavailable} off={!on} onClick={() => go({ k: 'speed', v: id })} />
       </Rows>
       <hr />
@@ -502,17 +496,22 @@ export function Console({ onClose, preview }: { onClose?: () => void; preview?: 
   // The page being left stays for its way out: sliding off on back, or held
   // under the page arriving over it
   const prev = useRef(stack)
+  const [swap, setSwap] = useState(false)
   const [gone, setGone] = useState<{ s: Screen; key: string; out: boolean } | null>(null)
   useLayoutEffect(() => {
     const was = prev.current
     prev.current = stack
     if (was === stack) return
     const i = was.length - 1, key = keyOf(was[i]!, i)
-    if (stack.some((s, j) => keyOf(s, j) === key)) return
+    // On a phone home and zone share the map: the page changes around it, nothing slides
+    const mapPage = (s: Screen) => s.k === 'home' || s.k === 'zone'
+    const same = narrow && mapPage(was[i]!) && mapPage(stack[stack.length - 1]!)
+    setSwap(same)
+    if (same || stack.some((s, j) => keyOf(s, j) === key)) return
     setGone({ s: was[i]!, key, out: stack.length < was.length })
     const id = setTimeout(() => setGone(null), 300)
     return () => clearTimeout(id)
-  }, [stack])
+  }, [stack]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Focus follows the pages: in to the back button, back out to what opened it
   const openers = useRef<(Element | null)[]>([])
@@ -560,17 +559,51 @@ export function Console({ onClose, preview }: { onClose?: () => void; preview?: 
     return () => window.removeEventListener('keydown', key)
   }, [stack.length, back, onClose, preview])
 
+  // The phone's back gesture steps back a page too, instead of leaving the site.
+  // One spare history entry stands guard and is put back while pages remain.
+  const depthNow = useRef(stack.length)
+  depthNow.current = stack.length
+  useEffect(() => {
+    if (preview) return
+    history.pushState({ terminal: true }, '')
+    let left = false
+    const pop = () => {
+      if (depthNow.current > 1) {
+        history.pushState({ terminal: true }, '')
+        back()
+      } else {
+        left = true
+        onClose?.()
+      }
+    }
+    window.addEventListener('popstate', pop)
+    return () => {
+      window.removeEventListener('popstate', pop)
+      if (!left && history.state?.terminal) history.back()
+    }
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+
   // The map follows the deepest village or zone in the stack
   let villageId: string | null = null, zoneId: string | null = null
   for (const s of stack) {
     if (s.k === 'zone') zoneId = s.id
     if (s.k === 'village') zoneId = villageOf((villageId = s.id))!.zone
   }
-  const map = (hero: boolean) => (
-    <MapView hero={hero} zoneId={zoneId} villageId={hero ? null : villageId} filter={hero ? 'all' : filter} statuses={statuses} target={preview?.target} onZone={onZone} onVillage={onVillage} />
-  )
+  // One map for the whole app. It lives in its own element and is moved to the
+  // page showing (or beside the column), so it flies to a zone instead of starting over
+  const [mapHost] = useState(() => {
+    const el = document.createElement('div')
+    el.className = 'tm-slot__in'
+    return el
+  })
+  useLayoutEffect(() => {
+    const slots = root.current!.querySelectorAll(narrow ? '.tm-page:not([data-state="out"]) [data-map-slot]' : '.tm-side > [data-map-slot]')
+    const slot = slots[slots.length - 1]
+    if (slot && mapHost.parentElement !== slot) slot.appendChild(mapHost)
+  })
+  useEffect(warmDish, [])
 
-  const ctx: Ctx = { now, narrow, statuses, plan, sent, filter, setFilter, go, back, home, toggle, send, finish, close: onClose, map }
+  const ctx: Ctx = { now, narrow, statuses, plan, sent, filter, setFilter, go, back, home, toggle, send, finish, close: onClose }
   const pages = stack.map((s, i) => ({ s, key: keyOf(s, i), state: i === stack.length - 1 ? 'top' : 'under' }))
   if (gone && !pages.some((p) => p.key === gone.key)) pages.splice(gone.out ? pages.length : pages.length - 1, 0, { s: gone.s, key: gone.key, state: gone.out ? 'out' : 'hold' })
   return (
@@ -578,19 +611,23 @@ export function Console({ onClose, preview }: { onClose?: () => void; preview?: 
       <div className="tm-app" ref={root} data-narrow={narrow || undefined}>
         <div className="tm-col">
           {pages.map((p) => (
-            <section key={p.key} className="tm-page" data-state={p.state} data-top={p.state === 'top' ? '' : undefined} data-root={p.s.k === 'home' || undefined} {...(p.state === 'top' ? {} : { inert: '' })}>
+            <section key={p.key} className="tm-page" data-state={p.state} data-top={p.state === 'top' ? '' : undefined} data-swap={(swap && p.state === 'top') || undefined} data-root={p.s.k === 'home' || undefined} {...(p.state === 'top' ? {} : { inert: '' })}>
               {render(p.s)}
             </section>
           ))}
         </div>
         {!narrow && (
           <div className="tm-side">
-            {map(false)}
+            <div className="tm-slot" data-map-slot />
             <div className="tm-side__top">
               <FilterBar />
               {onClose && <button type="button" className="tm-icon tm-icon--solid" onClick={onClose} aria-label={T.close}><X {...icon} /></button>}
             </div>
           </div>
+        )}
+        {createPortal(
+          <Map3D hero={narrow} zoneId={zoneId} villageId={narrow ? null : villageId} filter={narrow ? 'all' : filter} statuses={statuses} target={preview?.target} onZone={onZone} onVillage={onVillage} />,
+          mapHost,
         )}
       </div>
     </C.Provider>

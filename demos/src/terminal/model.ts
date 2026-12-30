@@ -50,7 +50,7 @@ const EN = {
   details: 'Details', road: 'To nearest road', zone: 'Zone', location: 'Location',
   send: 'Send request', sent: 'Request sent', done: 'Done', browse: 'See villages without coverage', planHint: 'Add a village to start the plan.',
   start: 'Start speed test', again: 'Test again', testing: 'Testing', toSky: 'Village to Starlink', toNet: 'Starlink to internet', download: 'Download', upload: 'Upload',
-  reset: 'Show whole district', zoomIn: 'Zoom in', zoomOut: 'Zoom out', without: 'without coverage', covered: 'Fully covered', filter: 'Filter villages',
+  reset: 'Show whole district', zoomIn: 'Zoom in', see2d: 'View from above', see3d: 'View in 3D', turnDish: 'Starlink dish and router. Use the arrow keys to turn it.', zoomOut: 'Zoom out', without: 'without coverage', covered: 'Fully covered', filter: 'Filter villages',
 }
 const MS: typeof EN = {
   app: 'Desalink Terminal', district: 'Daerah Serian', close: 'Tutup', back: 'Kembali',
@@ -75,7 +75,7 @@ const MS: typeof EN = {
   details: 'Butiran', road: 'Ke jalan terdekat', zone: 'Zon', location: 'Lokasi',
   send: 'Hantar permohonan', sent: 'Permohonan dihantar', done: 'Selesai', browse: 'Lihat kampung tanpa liputan', planHint: 'Tambah kampung untuk memulakan pelan.',
   start: 'Mula ujian', again: 'Uji semula', testing: 'Menguji', toSky: 'Kampung ke Starlink', toNet: 'Starlink ke internet', download: 'Muat turun', upload: 'Muat naik',
-  reset: 'Lihat seluruh daerah', zoomIn: 'Zum masuk', zoomOut: 'Zum keluar', without: 'tanpa liputan', covered: 'Liputan penuh', filter: 'Tapis kampung',
+  reset: 'Lihat seluruh daerah', zoomIn: 'Zum masuk', see2d: 'Lihat dari atas', see3d: 'Lihat dalam 3D', turnDish: 'Piring dan penghala Starlink. Guna kekunci anak panah untuk memusingkannya.', zoomOut: 'Zum keluar', without: 'tanpa liputan', covered: 'Liputan penuh', filter: 'Tapis kampung',
 }
 export const T = typeof document !== 'undefined' && document.documentElement.lang.toLowerCase().startsWith('ms') ? MS : EN
 

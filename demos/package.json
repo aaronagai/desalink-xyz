@@ -4,13 +4,14 @@
   "type": "module",
   "description": "Stageshow product demos for desalink.xyz, bundled into /js",
   "scripts": {
-    "build": "esbuild src/main.tsx --bundle --minify --format=iife --target=es2020 --jsx=automatic --define:process.env.NODE_ENV='\"production\"' --outfile=../js/demos.js --legal-comments=none --external:/images/*",
-    "watch": "npm run build -- --watch"
+    "build": "esbuild src/main.tsx --bundle --minify --format=iife --target=es2020 --jsx=automatic --define:process.env.NODE_ENV='\"production\"' --outfile=../js/demos.js --legal-comments=none --external:/images/* && esbuild src/terminal/scene/index.ts --bundle --minify --format=iife --target=es2020 --outfile=../js/scene.js --legal-comments=eof",
+    "watch": "esbuild src/main.tsx --bundle --minify --format=iife --target=es2020 --jsx=automatic --define:process.env.NODE_ENV='\"production\"' --outfile=../js/demos.js --legal-comments=none --external:/images/* --watch"
   },
   "dependencies": {
     "lucide-react": "0.468.0",
     "react": "^18.3.1",
-    "react-dom": "^18.3.1"
+    "react-dom": "^18.3.1",
+    "three": "0.188.0"
   },
   "devDependencies": {
     "esbuild": "^0.24.0"
