@@ -4,6 +4,12 @@ import { DeployDemo } from './deploy-demo'
 import { StormDemo } from './storm-demo'
 import { TerminalDemo } from './terminal-demo'
 
+// The Terminal's typeface: DIN-like, for the Starlink-app look
+const face = document.createElement('link')
+face.rel = 'stylesheet'
+face.href = 'https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&display=swap'
+document.head.appendChild(face)
+
 // One bundle for every Stageshow demo on the page; each mounts into its host
 // if the host is there (index.html loads this once the first is near view).
 const DEMOS: [string, ComponentType][] = [

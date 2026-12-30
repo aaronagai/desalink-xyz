@@ -1,581 +1,627 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { LayoutGrid, Map as MapIcon, Route, BarChart3, Settings, X, ChevronLeft, ChevronRight, Plus, Minus, Maximize, Check, Wifi, Send } from 'lucide-react'
-import { Count } from '../kit/motion/Count'
-import { Roll } from '../kit/motion/Roll'
-import { VIEW, DISTRICT, TOWN, ZONES, RIVERS, ROADS_MAJOR, ROADS_MINOR, VILLAGES as RAW } from './geo'
+import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Activity, ArrowDownUp, Check, ChevronLeft, ChevronRight, ClipboardList, Gauge, Globe, House, MapPin, ScanLine, Search, Wifi, WifiOff, X } from 'lucide-react'
+import { ZONES } from './geo'
+import {
+  STEP, T, VILLAGES, coords, fmt, mean, median, rangeOf, sample, series, showVal, unitOf, villageOf, zoneOf,
+  type Filter, type Metric, type Screen, type Status, type Village,
+} from './model'
+import { DishArt, MarsArt } from './art'
+import { MapView } from './MapView'
 import './app.css'
 
-// The Desalink Terminal: Serian district on its real terrain (OpenStreetMap
-// outline, rivers, roads and villages over an SRTM hillshade), dark and live.
-// The district is lit and its surroundings dimmed; villages glow, connected
-// ones pulse; satellite passes sweep across. A live strip up top keeps the
-// district's throughput, sites online and latency ticking. Hover a zone for
-// its coverage, click to fly to it; open a village for its live speed, 30-day
-// uptime and a terrain crop of its location; add villages to the orange
-// rollout plan and send it. Esc steps back, then closes. Statuses and
-// household counts are illustrative.
+// The Desalink Terminal, laid out like the Starlink app: a black column of
+// pages that push and pop (home with the lit dish, statistics, villages, one
+// village, speed test, rollout plan) beside a map of every village in Serian.
+// On a phone the column is the whole app and the map takes the dish's place
+// at the top of the home and zone pages.
 
-type Status = 'connected' | 'none' | 'scheduled'
-type Village = Omit<(typeof RAW)[number], 'status'> & { status: Status }
-const VILLAGES = RAW as unknown as Village[]
-
-const ms = typeof document !== 'undefined' && document.documentElement.lang.toLowerCase().startsWith('ms')
-const T = ms
-  ? {
-      app: 'Desalink Terminal', title: ['Gambaran', 'Serian'], district: 'Daerah Serian', zones: 'zon', villages: 'kampung',
-      without: 'tanpa liputan', homes: 'Isi rumah', coverage: 'Liputan', zoneList: 'Zon', villageList: 'Kampung', perVillage: 'Rumah setiap kampung',
-      all: 'Semua', none: 'Tiada liputan', scheduled: 'Dijadualkan', connected: 'Bersambung', road: 'Ke jalan', speed: 'Kelajuan',
-      add: 'Tambah ke pelan', inPlan: 'Dalam pelan', remove: 'Buang', onSite: 'Juruteknik tiba dalam 24–48 jam', plan: 'Pelan pelaksanaan',
-      planHomes: 'rumah', send: 'Hantar permohonan', sent: 'Permohonan dihantar', done: 'Selesai', close: 'Tutup',
-      hint: 'Klik zon untuk bermula', reset: 'Lihat seluruh daerah', live: 'Langsung', throughput: 'Trafik', online: 'Dalam talian', latency: 'Kependaman',
-      speed24: 'Kelajuan, 24 jam', uptime30: 'Masa operasi, 30 hari', site: 'Lokasi', lastPing: 'Ping terakhir', ago: 's lalu', noSignal: 'Belum dipasang',
-    }
-  : {
-      app: 'Desalink Terminal', title: ['Serian', 'Overview'], district: 'Serian district', zones: 'zones', villages: 'villages',
-      without: 'without coverage', homes: 'Households', coverage: 'Coverage', zoneList: 'Zones', villageList: 'Villages', perVillage: 'Homes per village',
-      all: 'All', none: 'No coverage', scheduled: 'Scheduled', connected: 'Connected', road: 'To road', speed: 'Speed',
-      add: 'Add to rollout plan', inPlan: 'In rollout plan', remove: 'Remove', onSite: 'Technicians on site within 24–48 hours', plan: 'Rollout plan',
-      planHomes: 'homes', send: 'Send request', sent: 'Request sent', done: 'Done', close: 'Close',
-      hint: 'Click a zone to begin', reset: 'Whole district', live: 'Live', throughput: 'Throughput', online: 'Online', latency: 'Latency',
-      speed24: 'Speed, 24 h', uptime30: 'Uptime, 30 days', site: 'Site', lastPing: 'Last ping', ago: 's ago', noSignal: 'Not installed',
-    }
-
-type Filter = 'all' | 'none' | 'scheduled'
-const fmt = (n: number) => Math.round(n).toLocaleString('en-US')
-const seed = (s: string) => {
-  let h = 2166136261
-  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619)
-  return () => ((h = Math.imul(h ^ (h >>> 13), 1274126177)) >>> 0) / 4294967296
+type Ctx = {
+  now: number
+  narrow: boolean
+  statuses: Record<string, Status>
+  plan: string[]
+  sent: string[] | null
+  filter: Filter
+  setFilter: (f: Filter) => void
+  go: (s: Screen) => void
+  back: () => void
+  home: () => void
+  toggle: (id: string) => void
+  send: () => void
+  finish: () => void
+  close?: () => void
+  map: (hero: boolean) => ReactNode
 }
+const C = createContext<Ctx>(null as unknown as Ctx)
+const use = () => useContext(C)
+const icon = { size: 20, strokeWidth: 1.4 } as const
 
-// One shared highlight that glides to the row under the pointer (fluid hover)
-function List({ children, label }: { children: ReactNode; label: string }) {
-  const [hl, setHl] = useState({ y: 0, h: 0, on: false })
-  const move = (e: React.PointerEvent) => {
-    const row = (e.target as HTMLElement).closest<HTMLElement>('[data-row]')
-    if (row) setHl({ y: row.offsetTop, h: row.offsetHeight, on: true })
-  }
-  return (
-    <div className="tm-list" role="list" aria-label={label} onPointerMove={move} onPointerLeave={() => setHl((h) => ({ ...h, on: false }))}>
-      <span className="tm-list__hl" data-on={hl.on || undefined} style={{ transform: `translateY(${hl.y}px)`, height: hl.h }} aria-hidden />
-      {children}
-    </div>
-  )
+const coverageOf = (vs: Village[], st: Record<string, Status>) => {
+  const homes = vs.reduce((n, v) => n + v.homes, 0)
+  const on = vs.filter((v) => st[v.id] === 'connected').reduce((n, v) => n + v.homes, 0)
+  return { homes, off: homes - on, pct: Math.round((on / homes) * 100), none: vs.filter((v) => st[v.id] === 'none').length }
 }
+const statusText = (s: Status) => (s === 'connected' ? T.online : s === 'scheduled' ? T.scheduled : T.offline)
 
-function Stat({ label, value, unit }: { label: string; value: number; unit?: string }) {
-  return (
-    <div className="tm-stat">
-      <span className="tm-stat__label">{label}</span>
-      <span className="tm-stat__value">
-        <Count value={value} format={fmt} duration={600} />
-        {unit && <small>{unit}</small>}
-      </span>
-    </div>
-  )
-}
+/* ---------- Pieces ---------- */
 
-// A small live line chart
-function Spark({ data, max }: { data: number[]; max: number }) {
-  const w = 280, h = 64
-  const pts = data.map((v, i) => [(i / (data.length - 1)) * w, h - 4 - (v / max) * (h - 10)] as const)
-  const d = pts.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(1)} ${y.toFixed(1)}`).join('')
-  const last = pts[pts.length - 1]!
+// A white line over a soft fill, fading out to the left, the newest reading on the right
+function Line({ data, range, fade = true }: { data: number[]; range: [number, number]; fade?: boolean }) {
+  const id = useId().replace(/:/g, '')
+  const [lo, hi] = range
+  const d = data.map((v, i) => `${i ? 'L' : 'M'}${((i / (data.length - 1)) * 300).toFixed(1)} ${(98 - (Math.max(0, Math.min(1, (v - lo) / (hi - lo)))) * 96).toFixed(1)}`).join('')
   return (
-    <svg className="tm-spark" viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" aria-hidden>
-      <defs>
-        <linearGradient id="tm-spark-fill" x1="0" x2="0" y1="0" y2="1">
-          <stop offset="0" stopColor="#9fc2ff" stopOpacity="0.28" />
-          <stop offset="1" stopColor="#9fc2ff" stopOpacity="0" />
-        </linearGradient>
-      </defs>
-      <path d={`${d}L${w} ${h}L0 ${h}Z`} fill="url(#tm-spark-fill)" />
-      <path d={d} className="tm-spark__line" />
-      <circle cx={last[0]} cy={last[1]} r="3.5" className="tm-spark__dot" />
+    <svg className="tm-line" data-fade={fade || undefined} viewBox="0 0 300 100" preserveAspectRatio="none" aria-hidden>
+      <defs><linearGradient id={id} x1="0" x2="0" y1="0" y2="1"><stop offset="0" stopColor="#fff" stopOpacity="0.26" /><stop offset="1" stopColor="#fff" stopOpacity="0" /></linearGradient></defs>
+      <path d={`${d}L300 100L0 100Z`} fill={`url(#${id})`} />
+      <path d={d} className="tm-line__l" />
     </svg>
   )
 }
 
-const statusText = (s: Status) => (s === 'connected' ? T.connected : s === 'scheduled' ? T.scheduled : T.none)
+const TITLE: Record<Metric, string> = { ping: T.ping, latency: T.latency, power: T.power, throughput: T.throughput }
+function MetricCard({ m, v }: { m: Metric; v: Village | null }) {
+  const { now, go } = use()
+  const data = series(m, v, now)
+  const val = m === 'latency' ? median(data) : m === 'throughput' ? data[data.length - 1]! : mean(data)
+  // Cards zoom in on the readings so the line shows its shape; the full page keeps the honest zero-based scale
+  const card: [number, number] = m === 'ping' ? [96, 100.1] : m === 'latency' ? [0, 62] : m === 'power' ? (v ? [40, 96] : [56, 78]) : v ? [0, 200] : [8, 18]
+  const sub = m === 'ping' ? T.subPing : m === 'latency' ? T.subLatency : m === 'power' ? (v ? T.subPowerOne : T.subPower) : T.subThroughput
+  return (
+    <button type="button" className="tm-metric" onClick={() => go({ k: 'metric', m, v: v?.id })}>
+      <span className="tm-metric__head">{TITLE[m]}<ChevronRight {...icon} /></span>
+      <Line data={data} range={card} />
+      <span className="tm-metric__val">{showVal(m, v, val)}<small>{unitOf(m, v)}</small></span>
+      <span className="tm-sub">{sub}</span>
+    </button>
+  )
+}
 
-export function TerminalApp({ onClose }: { onClose: () => void }) {
-  const [shown, setShown] = useState(false)
-  const [zoneId, setZoneId] = useState<string | null>(null)
-  const [villageId, setVillageId] = useState<string | null>(null)
-  const [plan, setPlan] = useState<string[]>([])
+// Rows share one highlight that glides to the row under the pointer
+function Rows({ children }: { children: ReactNode }) {
+  const [hl, setHl] = useState({ y: 0, h: 0, on: false })
+  return (
+    <div
+      className="tm-rows"
+      onPointerMove={(e) => {
+        const row = (e.target as HTMLElement).closest<HTMLElement>('button.tm-row:not(:disabled)')
+        setHl((h) => (row ? { y: row.offsetTop, h: row.offsetHeight, on: true } : { ...h, on: false }))
+      }}
+      onPointerLeave={() => setHl((h) => ({ ...h, on: false }))}
+    >
+      <span className="tm-rows__hl" data-on={hl.on || undefined} style={{ transform: `translateY(${hl.y}px)`, height: hl.h }} aria-hidden />
+      {children}
+    </div>
+  )
+}
+function Row({ i, label, sub, onClick, dot, off }: { i: ReactNode; label: string; sub?: string; onClick?: () => void; dot?: boolean; off?: boolean }) {
+  return (
+    <button type="button" className="tm-row" onClick={onClick} disabled={off}>
+      <span className="tm-row__i">{i}{dot && <i />}</span>
+      <span className="tm-row__t"><b>{label}</b>{sub && <span className="tm-sub">{sub}</span>}</span>
+      <ChevronRight {...icon} />
+    </button>
+  )
+}
+
+function Segmented<V extends string>({ value, options, onChange, label }: { value: V; options: { v: V; t: string; n?: number }[]; onChange: (v: V) => void; label: string }) {
+  const at = options.findIndex((o) => o.v === value)
+  return (
+    <div className="tm-seg" role="group" aria-label={label} style={{ gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))` }}>
+      <span className="tm-seg__on" style={{ width: `calc((100% - 6px) / ${options.length})`, transform: `translateX(${at * 100}%)` }} aria-hidden />
+      {options.map((o) => (
+        <button key={o.v} type="button" aria-pressed={o.v === value} onClick={() => onChange(o.v)}>{o.t}{o.n !== undefined && <span>{o.n}</span>}</button>
+      ))}
+    </div>
+  )
+}
+function FilterBar() {
+  const { filter, setFilter, statuses } = use()
+  const n = (s: Status) => VILLAGES.filter((v) => statuses[v.id] === s).length
+  return (
+    <Segmented<Filter> label={T.filter} value={filter} onChange={setFilter} options={[
+      { v: 'all', t: T.all, n: VILLAGES.length }, { v: 'none', t: T.none, n: n('none') }, { v: 'scheduled', t: T.scheduled, n: n('scheduled') },
+    ]} />
+  )
+}
+
+function VillageCard({ v, zone }: { v: Village; zone?: boolean }) {
+  const { go, statuses, plan } = use()
+  const st = statuses[v.id]!
+  const Icon = st === 'none' ? WifiOff : Wifi
+  // The struck-out red icon already says there is no coverage
+  const tag = st === 'connected' ? `${v.mbps} Mbps` : st === 'scheduled' ? T.scheduled : plan.includes(v.id) ? T.inPlan : null
+  return (
+    <button type="button" className="tm-item" data-status={st} onClick={() => go({ k: 'village', id: v.id })}>
+      <Icon {...icon} {...(st === 'none' ? { role: 'img', 'aria-label': T.none, 'aria-hidden': false } : {})} />
+      <span className="tm-row__t"><b>{v.name}</b><span className="tm-sub">{zone ? `${zoneOf(v.zone)!.name} · ` : ''}{v.homes} {T.homes}</span></span>
+      {tag && <span className="tm-tag">{tag}</span>}
+      <ChevronRight {...icon} />
+    </button>
+  )
+}
+
+/* ---------- Page shells ---------- */
+
+function CloseBtn() {
+  const { close, narrow } = use()
+  if (!close || !narrow) return null
+  return <button type="button" className="tm-icon" onClick={close} aria-label={T.close}><X {...icon} /></button>
+}
+// A page with a back button and a centred title, a reference line under it
+function Page({ title, id, children }: { title: string; id: string; children: ReactNode }) {
+  const { back } = use()
+  return (
+    <div className="tm-scroll">
+      <header className="tm-bar">
+        <button type="button" className="tm-icon" data-focus onClick={back} aria-label={T.back}><ChevronLeft {...icon} size={22} /></button>
+        <h2>{title}<small>{id}</small></h2>
+        <CloseBtn />
+      </header>
+      <div className="tm-body">{children}</div>
+    </div>
+  )
+}
+// A page with a picture behind it that dims and blurs as the content scrolls over
+function HeroPage({ kicker, title, status, art, tall, onKicker, isBack, children }: {
+  kicker: string; title: string; status: Status; art: ReactNode; tall?: boolean; onKicker?: () => void; isBack?: boolean; children: ReactNode
+}) {
+  const { back } = use()
+  const root = useRef<HTMLDivElement>(null)
+  // The phone's map sits outside the scroller, so swipes that start on it are passed along
+  const touch = useRef(0)
+  const nudge = (dy: number) => root.current!.querySelector('.tm-scroll')!.scrollBy(0, dy)
+  return (
+    <div className="tm-heropage" ref={root} data-tall={tall || undefined}>
+      <div
+        className="tm-hero"
+        {...(tall && {
+          onWheel: (e: React.WheelEvent) => nudge(e.deltaY),
+          onTouchStart: (e: React.TouchEvent) => (touch.current = e.touches[0]!.clientY),
+          onTouchMove: (e: React.TouchEvent) => (nudge(touch.current - e.touches[0]!.clientY), (touch.current = e.touches[0]!.clientY)),
+        })}
+      >
+        {art}
+      </div>
+      <div className="tm-scroll" onScroll={(e) => root.current!.style.setProperty('--p', String(Math.min(1, e.currentTarget.scrollTop / 200)))}>
+        <header className="tm-status">
+          {isBack && <button type="button" className="tm-icon" data-focus onClick={back} aria-label={T.back}><ChevronLeft {...icon} size={22} /></button>}
+          <div className="tm-status__t">
+            {onKicker ? <button type="button" className="tm-kicker" onClick={onKicker}>{kicker}<ChevronRight size={16} strokeWidth={1.6} /></button> : <span className="tm-kicker">{kicker}</span>}
+            <h2>{title}<i data-status={status} /></h2>
+          </div>
+          <CloseBtn />
+        </header>
+        <div className="tm-hero__gap" aria-hidden />
+        <div className="tm-body tm-body--hero">{children}</div>
+      </div>
+    </div>
+  )
+}
+
+/* ---------- Pages ---------- */
+
+function HomePage() {
+  const { go, statuses, plan, narrow, map, setFilter } = use()
+  const c = coverageOf(VILLAGES, statuses)
+  const planHomes = VILLAGES.filter((v) => plan.includes(v.id)).reduce((n, v) => n + v.homes, 0)
+  return (
+    <HeroPage kicker={T.district} title={T.online} status="connected" art={narrow ? map(true) : <DishArt lit />} tall={narrow} onKicker={() => go({ k: 'zones' })}>
+      <div className="tm-two"><MetricCard m="ping" v={null} /><MetricCard m="latency" v={null} /></div>
+      <Rows>
+        <Row i={<Activity {...icon} />} label={T.statistics} onClick={() => go({ k: 'stats' })} />
+        <Row i={<Wifi {...icon} />} label={T.villages} sub={`${VILLAGES.length} ${T.village}`} onClick={() => (setFilter('all'), go({ k: 'villages' }))} />
+        <Row i={<ScanLine {...icon} />} label={T.coverage} sub={`${c.pct}% · ${ZONES.length} ${T.zones}`} onClick={() => go({ k: 'zones' })} />
+        <Row i={<ClipboardList {...icon} />} label={T.plan} dot={plan.length > 0} sub={plan.length ? `${plan.length} ${T.village} · ${fmt(planHomes)} ${T.homes}` : T.planEmpty} onClick={() => go({ k: 'plan' })} />
+      </Rows>
+      <hr />
+      {c.none > 0 && (
+        <div className="tm-box">
+          <h3>{T.gapTitle(c.none)}</h3>
+          <p>{T.gapBody(fmt(c.off))}</p>
+          <button type="button" className="tm-btn" onClick={() => (setFilter('none'), go({ k: 'villages' }))}>{T.gapBtn}</button>
+        </div>
+      )}
+      <footer className="tm-foot"><b>DESALINK</b><span>Terminal</span></footer>
+    </HeroPage>
+  )
+}
+
+function ZonesPage() {
+  const { go, statuses } = use()
+  const c = coverageOf(VILLAGES, statuses)
+  return (
+    <Page title={T.coverage} id={T.district}>
+      <Pair a={[`${c.pct}`, '%', T.coverage]} b={[fmt(c.homes), '', T.households]} />
+      <div className="tm-items">
+        {ZONES.map((z) => {
+          const vs = VILLAGES.filter((v) => v.zone === z.id), k = coverageOf(vs, statuses)
+          return (
+            <button key={z.id} type="button" className="tm-item" onClick={() => go({ k: 'zone', id: z.id })}>
+              <MapPin {...icon} />
+              <span className="tm-row__t"><b>{z.name}</b><span className="tm-sub">{vs.length} {T.village} · {k.none ? `${k.none} ${T.without}` : T.covered}</span></span>
+              <span className="tm-tag">{k.pct}%</span>
+              <ChevronRight {...icon} />
+            </button>
+          )
+        })}
+      </div>
+    </Page>
+  )
+}
+
+function Pair({ a, b }: { a: [string, string, string]; b: [string, string, string] }) {
+  return (
+    <div className="tm-pair">
+      {[a, b].map(([n, u, l]) => <div key={l}><span className="tm-big">{n}{u && <small>{u}</small>}</span><b>{l}</b></div>)}
+    </div>
+  )
+}
+
+function ZonePage({ id }: { id: string }) {
+  const { statuses, narrow, map } = use()
+  const z = zoneOf(id)!
+  const vs = useMemo(() => VILLAGES.filter((v) => v.zone === id).sort((a, b) => (a.status === 'none' ? 0 : 1) - (b.status === 'none' ? 0 : 1) || a.name.localeCompare(b.name)), [id])
+  const c = coverageOf(vs, statuses)
+  const body = (
+    <>
+      <Pair a={[`${c.pct}`, '%', T.coverage]} b={[fmt(c.homes), '', T.households]} />
+      <div className="tm-items">{vs.map((v) => <VillageCard key={v.id} v={v} />)}</div>
+    </>
+  )
+  if (narrow) return <HeroPage kicker={T.district} title={z.name} status={c.none ? 'none' : 'connected'} art={map(true)} tall isBack>{body}</HeroPage>
+  return <Page title={z.name} id={`${vs.length} ${T.village}`}>{body}</Page>
+}
+
+function VillagesPage() {
+  const { filter, statuses } = use()
+  const [q, setQ] = useState('')
+  const vs = useMemo(() => VILLAGES
+    .filter((v) => (filter === 'all' || statuses[v.id] === filter) && `${v.name} ${zoneOf(v.zone)!.name}`.toLowerCase().includes(q.trim().toLowerCase()))
+    .sort((a, b) => a.name.localeCompare(b.name)), [filter, statuses, q])
+  return (
+    <Page title={T.villages} id={T.district}>
+      <label className="tm-search">
+        <Search size={18} strokeWidth={1.5} />
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={T.search} aria-label={T.search} autoComplete="off" spellCheck={false} />
+        {q && <button type="button" onClick={() => setQ('')} aria-label={T.clear}><X size={16} strokeWidth={1.5} /></button>}
+      </label>
+      <FilterBar />
+      <div className="tm-items">
+        {vs.map((v) => <VillageCard key={v.id} v={v} zone />)}
+        {!vs.length && <p className="tm-none">{T.noMatch}</p>}
+      </div>
+    </Page>
+  )
+}
+
+function VillagePage({ id }: { id: string }) {
+  const { go, statuses, plan, toggle } = use()
+  const v = villageOf(id)!
+  const st = statuses[id]!
+  const inPlan = plan.includes(id)
+  const on = st === 'connected'
+  return (
+    <HeroPage kicker={v.name} title={statusText(st)} status={st} art={st === 'none' ? <MarsArt /> : <DishArt lit={on} />} isBack>
+      {on && <div className="tm-two"><MetricCard m="ping" v={v} /><MetricCard m="latency" v={v} /></div>}
+      {st === 'none' && (
+        <div className="tm-box tm-box--solid">
+          <h3>{T.offTitle}</h3>
+          <p>{T.offBody(v.homes, v.km)}</p>
+          <button type="button" className="tm-btn" data-target="add" onClick={() => (inPlan ? go({ k: 'plan' }) : toggle(id))}>{inPlan ? T.viewPlan : T.add}</button>
+          {inPlan && <button type="button" className="tm-btn tm-btn--2" onClick={() => toggle(id)}>{T.remove}</button>}
+        </div>
+      )}
+      {st === 'scheduled' && <div className="tm-box tm-box--solid"><h3>{T.soonTitle}</h3><p>{T.onSite}</p></div>}
+      <Rows>
+        <Row i={<Activity {...icon} />} label={T.statistics} sub={on ? undefined : T.unavailable} off={!on} onClick={() => go({ k: 'stats', v: id })} />
+        <Row i={<Gauge {...icon} />} label={T.speedTest} sub={on ? `${v.mbps} Mbps` : T.unavailable} off={!on} onClick={() => go({ k: 'speed', v: id })} />
+      </Rows>
+      <hr />
+      <dl className="tm-facts">
+        <div><dt>{T.households}</dt><dd>{v.homes}</dd></div>
+        <div><dt>{T.road}</dt><dd>{v.km} km</dd></div>
+        <div><dt>{T.zone}</dt><dd>{zoneOf(v.zone)!.name}</dd></div>
+        <div><dt>{T.location}</dt><dd className="tm-mono">{coords(v)}</dd></div>
+      </dl>
+    </HeroPage>
+  )
+}
+
+function StatsPage({ v }: { v: Village | null }) {
+  return (
+    <Page title={T.statistics} id={v ? v.name : T.district}>
+      <div className="tm-items">
+        {(['ping', 'latency', 'power', 'throughput'] as Metric[]).map((m) => <MetricCard key={m} m={m} v={v} />)}
+        <div className="tm-metric tm-metric--flat"><span className="tm-metric__head">{T.outages}</span><span className="tm-sub">{T.noOutages}</span></div>
+      </div>
+    </Page>
+  )
+}
+
+function MetricPage({ m, v }: { m: Metric; v: Village | null }) {
+  const { now } = use()
+  const data = series(m, v, now)
+  const [lo, hi] = rangeOf(m, v)
+  const u = unitOf(m, v)
+  const about = { ping: [T.whatPing, T.aboutPing], latency: [T.whatLatency, T.aboutLatency], power: [T.whatPower, T.aboutPower], throughput: [T.whatThroughput, T.aboutThroughput] }[m] as [string, string]
+  const bins = useMemo(() => {
+    if (m !== 'latency') return null
+    const b = Array<number>(40).fill(0)
+    for (const x of series(m, v, now, 300)) b[Math.max(0, Math.min(39, Math.floor((x - 20) / 1)))]!++
+    return b
+  }, [m, v, now])
+  return (
+    <Page title={TITLE[m]} id={v ? coords(v) : T.district}>
+      <Pair
+        a={[showVal(m, v, m === 'latency' ? median(data) : mean(data)), u, m === 'latency' ? T.median : T.average]}
+        b={[showVal(m, v, data[data.length - 1]!), u, m === 'latency' ? T.latest : T.current]}
+      />
+      <div className="tm-chart">
+        <span>{hi} {u}</span><span>{lo} {u}</span>
+        <Line data={data} range={[lo, hi]} fade={false} />
+        <div><span>{T.ago2}</span><span>{T.ago1}</span><span>{T.now}</span></div>
+      </div>
+      {bins && (
+        <>
+          <h3 className="tm-h3">{T.distribution}<span className="tm-sub">{T.last}</span></h3>
+          <div className="tm-bins" aria-hidden>{bins.map((b, i) => <i key={i} style={{ transform: `scaleY(${b / Math.max(...bins)})` }} />)}</div>
+          <div className="tm-axis"><span>20 ms</span><span>40 ms</span><span>60 ms</span></div>
+        </>
+      )}
+      <div className="tm-box"><h3>{about[0]}</h3><p>{about[1]}</p></div>
+    </Page>
+  )
+}
+
+// A simulated run: the two links climb to the village's speed over five seconds
+function SpeedPage({ v }: { v: Village }) {
+  const [way, setWay] = useState<'down' | 'up'>('down')
+  const [p, setP] = useState(0)
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    if (!busy) return
+    let id = 0
+    const t0 = performance.now()
+    const step = (t: number) => {
+      const k = Math.min(1, (t - t0) / 5000)
+      setP(k)
+      if (k < 1) id = requestAnimationFrame(step)
+      else setBusy(false)
+    }
+    id = requestAnimationFrame(step)
+    return () => cancelAnimationFrame(id)
+  }, [busy])
+  const top = (v.mbps ?? 0) * (way === 'down' ? 1 : 0.14)
+  const curve = (peak: number, rate: number, key: string) => Array.from({ length: 61 }, (_, i) => peak * (1 - Math.exp((-i / 60) * rate)) * (0.95 + sample('ping', { ...v, id: `${v.id}${key}${way}` }, Math.floor(i / 2)) % 1 * 0.05))
+  const sky = useMemo(() => curve(top * 1.08, 9, 'a'), [v, way]) // eslint-disable-line react-hooks/exhaustive-deps
+  const net = useMemo(() => curve(top, 5, 'b'), [v, way]) // eslint-disable-line react-hooks/exhaustive-deps
+  const max = way === 'down' ? 280 : 40
+  const upto = Math.round(p * 60)
+  const path = (a: number[]) => a.slice(0, upto + 1).map((y, i) => `${i ? 'L' : 'M'}${i * 5} ${(100 - (y / max) * 100).toFixed(1)}`).join('')
+  const read = (a: number[]) => (p ? Math.round(a[upto]!) : '–')
+  return (
+    <Page title={T.speedTest} id={v.name}>
+      <div className="tm-hops" data-busy={busy || undefined} aria-hidden>
+        <span><House {...icon} /></span><i data-c="g" /><span><Wifi {...icon} /></span><i data-c="b" /><span><Globe {...icon} /></span>
+      </div>
+      <div className="tm-reads" aria-live={busy ? 'off' : 'polite'}>
+        <div data-c="g"><em>{T.toSky}</em><b>{read(sky)} <small>Mbps</small></b></div>
+        <div data-c="b"><em>{T.toNet}</em><b>{read(net)} <small>Mbps</small></b></div>
+      </div>
+      <Segmented label={T.speedTest} value={way} onChange={setWay} options={[{ v: 'down', t: T.download }, { v: 'up', t: T.upload }]} />
+      <div className="tm-grid">
+        {[1, 0.75, 0.5, 0.25, 0].map((k) => <span key={k}>{max * k} Mbps</span>)}
+        <svg viewBox="0 0 300 100" preserveAspectRatio="none" aria-hidden><path d={path(sky)} data-c="g" /><path d={path(net)} data-c="b" /></svg>
+      </div>
+      <button type="button" className="tm-btn" disabled={busy} onClick={() => (setP(0), setBusy(true))}>{busy ? <><ArrowDownUp {...icon} size={18} />{T.testing}</> : p ? T.again : T.start}</button>
+    </Page>
+  )
+}
+
+function PlanPage() {
+  const { plan, sent, toggle, send, finish, go, setFilter } = use()
+  const vs = VILLAGES.filter((v) => (sent ?? plan).includes(v.id))
+  const homes = vs.reduce((n, v) => n + v.homes, 0)
+  return (
+    <Page title={T.plan} id={T.district}>
+      {vs.length > 0 && <Pair a={[String(vs.length), '', T.villages]} b={[fmt(homes), '', T.households]} />}
+      {sent ? (
+        <div className="tm-box tm-box--solid" role="status">
+          <h3><span className="tm-tick"><Check size={14} strokeWidth={3} /></span>{T.sent}</h3>
+          <p>{T.onSite}</p>
+          <button type="button" className="tm-btn tm-btn--2" onClick={finish}>{T.done}</button>
+        </div>
+      ) : vs.length ? (
+        <button type="button" className="tm-btn" data-target="send" onClick={send}>{T.send}</button>
+      ) : (
+        <div className="tm-box"><h3>{T.planEmpty}</h3><p>{T.planHint}</p><button type="button" className="tm-btn" onClick={() => (setFilter('none'), go({ k: 'villages' }))}>{T.browse}</button></div>
+      )}
+      <div className="tm-items">
+        {vs.map((v) => (
+          <div key={v.id} className="tm-item" data-status={sent ? 'scheduled' : 'none'}>
+            {sent ? <Wifi {...icon} /> : <WifiOff {...icon} />}
+            <span className="tm-row__t"><b>{v.name}</b><span className="tm-sub">{zoneOf(v.zone)!.name} · {v.homes} {T.homes}</span></span>
+            {sent ? <span className="tm-tag">{T.scheduled}</span> : <button type="button" className="tm-icon" onClick={() => toggle(v.id)} aria-label={`${T.remove}: ${v.name}`}><X size={18} strokeWidth={1.5} /></button>}
+          </div>
+        ))}
+      </div>
+    </Page>
+  )
+}
+
+function render(s: Screen) {
+  switch (s.k) {
+    case 'home': return <HomePage />
+    case 'zones': return <ZonesPage />
+    case 'zone': return <ZonePage id={s.id} />
+    case 'villages': return <VillagesPage />
+    case 'village': return <VillagePage id={s.id} />
+    case 'stats': return <StatsPage v={villageOf(s.v)} />
+    case 'metric': return <MetricPage m={s.m} v={villageOf(s.v)} />
+    case 'speed': return <SpeedPage v={villageOf(s.v)!} />
+    case 'plan': return <PlanPage />
+  }
+}
+const keyOf = (s: Screen, i: number) => `${i}:${Object.values(s).join(':')}`
+
+/* ---------- The app ---------- */
+
+/** Scripted state for the homepage preview: pages, plan and what has been sent, all from outside */
+export type Preview = { stack: Screen[]; plan: string[]; sent: string[] | null; target: string }
+
+export function Console({ onClose, preview }: { onClose?: () => void; preview?: Preview }) {
+  const root = useRef<HTMLDivElement>(null)
+  const [narrow, setNarrow] = useState(() => !preview && typeof window !== 'undefined' && window.innerWidth < 900)
+  const [now, setNow] = useState(() => Math.floor(Date.now() / STEP))
+  const [ownStack, setStack] = useState<Screen[]>([{ k: 'home' }])
+  const [ownPlan, setPlan] = useState<string[]>([])
+  const [ownSent, setSent] = useState<string[] | null>(null)
   const [scheduled, setScheduled] = useState<string[]>([])
-  const [sent, setSent] = useState(false)
   const [filter, setFilter] = useState<Filter>('all')
-  const [hover, setHover] = useState<{ label: string; sub: string; x: number; y: number } | null>(null)
-  const [zoom, setZoom] = useState(1)
-  const [size, setSize] = useState({ w: 1200, h: 760 })
-  const [tick, setTick] = useState(0)
-  const [now, setNow] = useState(() => new Date())
-  const lastTip = useRef(hover)
-  if (hover) lastTip.current = hover
-  const stage = useRef<HTMLDivElement>(null)
-  const closeBtn = useRef<HTMLButtonElement>(null)
-  const sendBtn = useRef<HTMLButtonElement>(null)
-  const villageScroll = useRef<HTMLDivElement>(null)
+  const stack = preview?.stack ?? ownStack
+  const plan = preview?.plan ?? ownPlan
+  const sent = preview ? preview.sent : ownSent
 
-  const statusOf = useCallback((v: Village): Status => (scheduled.includes(v.id) ? 'scheduled' : v.status), [scheduled])
-  const zone = ZONES.find((z) => z.id === zoneId) ?? null
-  const village = VILLAGES.find((v) => v.id === villageId) ?? null
-
-  // Live clock and telemetry
-  useEffect(() => {
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    const id = setInterval(() => {
-      setNow(new Date())
-      if (!reduced) setTick((t) => t + 1)
-    }, 2000)
-    return () => clearInterval(id)
-  }, [])
-  const online = VILLAGES.filter((v) => statusOf(v) === 'connected').length
-  const rnd = useMemo(() => seed(`t${tick}`), [tick])
-  const throughput = 14.2 + Math.sin(tick / 3) * 1.1 + rnd() * 0.6
-  const latency = Math.round(36 + Math.sin(tick / 4) * 3 + rnd() * 3)
-
-  // Stage size, for the camera
-  useEffect(() => {
-    const el = stage.current
-    if (!el) return
-    const ro = new ResizeObserver(([e]) => setSize({ w: e!.contentRect.width, h: e!.contentRect.height }))
-    ro.observe(el)
+  // One switch point: the column beside the map, or the phone app
+  useLayoutEffect(() => {
+    const ro = new ResizeObserver(([e]) => setNarrow(e!.contentRect.width < 900))
+    ro.observe(root.current!)
     return () => ro.disconnect()
   }, [])
   useEffect(() => {
-    villageScroll.current?.scrollTo({ top: 0 })
-  }, [villageId])
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    const id = setInterval(() => !document.hidden && setNow(Math.floor(Date.now() / STEP)), STEP)
+    return () => clearInterval(id)
+  }, [])
 
-  const stats = useMemo(() => {
-    const vs = zoneId ? VILLAGES.filter((v) => v.zone === zoneId) : VILLAGES
-    const homes = vs.reduce((n, v) => n + v.homes, 0)
-    const covered = vs.filter((v) => statusOf(v) === 'connected').reduce((n, v) => n + v.homes, 0)
-    return { vs, homes, coverage: Math.round((covered / homes) * 100), without: vs.filter((v) => statusOf(v) === 'none').length }
-  }, [zoneId, statusOf])
-  const zoneCoverage = (id: string) => {
-    const vs = VILLAGES.filter((v) => v.zone === id)
-    const homes = vs.reduce((n, v) => n + v.homes, 0)
-    return Math.round((vs.filter((v) => statusOf(v) === 'connected').reduce((n, v) => n + v.homes, 0) / homes) * 100)
+  const booked = preview ? preview.sent ?? [] : scheduled
+  const bookedKey = booked.join()
+  const statuses = useMemo(() => Object.fromEntries(VILLAGES.map((v) => [v.id, booked.includes(v.id) ? 'scheduled' : v.status])) as Record<string, Status>, [bookedKey]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // The page being left stays for its way out: sliding off on back, or held
+  // under the page arriving over it
+  const prev = useRef(stack)
+  const [gone, setGone] = useState<{ s: Screen; key: string; out: boolean } | null>(null)
+  useLayoutEffect(() => {
+    const was = prev.current
+    prev.current = stack
+    if (was === stack) return
+    const i = was.length - 1, key = keyOf(was[i]!, i)
+    if (stack.some((s, j) => keyOf(s, j) === key)) return
+    setGone({ s: was[i]!, key, out: stack.length < was.length })
+    const id = setTimeout(() => setGone(null), 300)
+    return () => clearTimeout(id)
+  }, [stack])
+
+  // Focus follows the pages: in to the back button, back out to what opened it
+  const openers = useRef<(Element | null)[]>([])
+  const depth = useRef(1)
+  useLayoutEffect(() => {
+    if (preview || stack.length === depth.current) return
+    const fwd = stack.length > depth.current
+    depth.current = stack.length
+    const page = root.current?.querySelector<HTMLElement>('.tm-page[data-top]')
+    const from = fwd ? null : (openers.current[stack.length] as HTMLElement | null)
+    const el = from?.isConnected ? from : page?.querySelector<HTMLElement>('[data-focus], button')
+    el?.focus({ preventScroll: true })
+  }, [stack, preview])
+
+  const go = useCallback((s: Screen) => setStack((st) => {
+    openers.current[st.length] = document.activeElement
+    return [...st, s]
+  }), [])
+  const back = useCallback(() => setStack((st) => (st.length > 1 ? st.slice(0, -1) : st)), [])
+  const home = useCallback(() => setStack((st) => (st.length > 1 ? [{ k: 'home' }] : st)), [])
+  const onZone = useCallback((id: string | null) => setStack((st) => (id ? [{ k: 'home' }, { k: 'zone', id }] : st.length > 1 ? [{ k: 'home' }] : st)), [])
+  const onVillage = useCallback((v: Village) => setStack([{ k: 'home' }, { k: 'zone', id: v.zone }, { k: 'village', id: v.id }]), [])
+  const toggle = useCallback((id: string) => setPlan((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id])), [])
+  const send = () => {
+    setSent(plan)
+    setScheduled((s) => [...s, ...plan])
+    setPlan([])
   }
-  const planVillages = VILLAGES.filter((v) => plan.includes(v.id))
-  const planHomes = planVillages.reduce((n, v) => n + v.homes, 0)
+  const finish = () => {
+    home()
+    setFilter('all')
+    setTimeout(() => setSent(null), 300)
+  }
 
-  // Open with a settle, focus the close button; Esc steps back
+  // Esc steps back a page, then closes
+  useEffect(() => {
+    if (preview) return
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      e.preventDefault()
+      if (stack.length > 1) back()
+      else onClose?.()
+    }
+    window.addEventListener('keydown', key)
+    return () => window.removeEventListener('keydown', key)
+  }, [stack.length, back, onClose, preview])
+
+  // The map follows the deepest village or zone in the stack
+  let villageId: string | null = null, zoneId: string | null = null
+  for (const s of stack) {
+    if (s.k === 'zone') zoneId = s.id
+    if (s.k === 'village') zoneId = villageOf((villageId = s.id))!.zone
+  }
+  const map = (hero: boolean) => (
+    <MapView hero={hero} zoneId={zoneId} villageId={hero ? null : villageId} filter={hero ? 'all' : filter} statuses={statuses} target={preview?.target} onZone={onZone} onVillage={onVillage} />
+  )
+
+  const ctx: Ctx = { now, narrow, statuses, plan, sent, filter, setFilter, go, back, home, toggle, send, finish, close: onClose, map }
+  const pages = stack.map((s, i) => ({ s, key: keyOf(s, i), state: i === stack.length - 1 ? 'top' : 'under' }))
+  if (gone && !pages.some((p) => p.key === gone.key)) pages.splice(gone.out ? pages.length : pages.length - 1, 0, { s: gone.s, key: gone.key, state: gone.out ? 'out' : 'hold' })
+  return (
+    <C.Provider value={ctx}>
+      <div className="tm-app" ref={root} data-narrow={narrow || undefined}>
+        <div className="tm-col">
+          {pages.map((p) => (
+            <section key={p.key} className="tm-page" data-state={p.state} data-top={p.state === 'top' ? '' : undefined} data-root={p.s.k === 'home' || undefined} {...(p.state === 'top' ? {} : { inert: '' })}>
+              {render(p.s)}
+            </section>
+          ))}
+        </div>
+        {!narrow && (
+          <div className="tm-side">
+            {map(false)}
+            <div className="tm-side__top">
+              <FilterBar />
+              {onClose && <button type="button" className="tm-icon tm-icon--solid" onClick={onClose} aria-label={T.close}><X {...icon} /></button>}
+            </div>
+          </div>
+        )}
+      </div>
+    </C.Provider>
+  )
+}
+
+export function TerminalApp({ onClose }: { onClose: () => void }) {
+  const [shown, setShown] = useState(false)
+  const el = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const id = requestAnimationFrame(() => setShown(true))
-    closeBtn.current?.focus({ preventScroll: true })
+    el.current?.focus({ preventScroll: true })
     return () => cancelAnimationFrame(id)
   }, [])
   const close = useCallback(() => {
     setShown(false)
-    setTimeout(onClose, 260)
+    setTimeout(onClose, 200)
   }, [onClose])
-  useEffect(() => {
-    const key = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return
+  // Tab stays inside the dialog
+  const trap = (e: React.KeyboardEvent) => {
+    if (e.key !== 'Tab') return
+    const all = [...el.current!.querySelectorAll<HTMLElement | SVGElement>('button:not(:disabled), input, [tabindex="0"]')].filter((n) => !n.closest('[inert]') && n.getClientRects().length)
+    const first = all[0], last = all[all.length - 1], at = document.activeElement
+    if (e.shiftKey ? at === first || at === el.current : at === last) {
       e.preventDefault()
-      if (villageId) setVillageId(null)
-      else if (zoneId) setZoneId(null)
-      else close()
-    }
-    window.addEventListener('keydown', key)
-    return () => window.removeEventListener('keydown', key)
-  }, [villageId, zoneId, close])
-
-  // Camera, in stage pixels: fit the district (or the zone) into the space
-  // the trays leave free
-  const narrow = size.w < 760
-  const planOpen = plan.length > 0 && !narrow
-  const camera = useMemo(() => {
-    const pad = narrow ? 16 : 40
-    const left = narrow ? pad : 400
-    const right = size.w - (planOpen ? 340 : 0) - pad
-    const top = narrow ? 120 : 110
-    const bottom = narrow ? size.h * 0.46 - pad : size.h - pad
-    const [x0, y0, x1, y1] = zone ? zone.box : [60, 50, 935, 795]
-    const s = Math.min((right - left) / (x1 - x0), (bottom - top) / (y1 - y0)) * (zone ? 0.88 : zoom)
-    return { s, tx: (left + right) / 2 - ((x0 + x1) / 2) * s, ty: (top + bottom) / 2 - ((y0 + y1) / 2) * s }
-  }, [zone, zoom, size, planOpen, narrow])
-
-  const pickZone = (id: string | null) => {
-    setVillageId(null)
-    setZoneId(id)
-    setHover(null)
-  }
-  const pickVillage = (v: Village) => {
-    if (v.zone !== zoneId) setZoneId(v.zone)
-    setVillageId(v.id)
-  }
-  const togglePlan = (id: string) => {
-    setSent(false)
-    setPlan((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]))
-  }
-  const send = () => {
-    setScheduled((s) => [...s, ...plan])
-    setSent(true)
-    const c = (window as unknown as { confetti?: (o: object) => void }).confetti
-    const r = sendBtn.current?.getBoundingClientRect()
-    if (c && r && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      c({ particleCount: 90, spread: 70, startVelocity: 38, origin: { x: (r.left + r.width / 2) / innerWidth, y: r.top / innerHeight }, colors: ['#ff5a1f', '#f5c518', '#ffffff', '#9fc2ff'], zIndex: 10001 })
+      ;(e.shiftKey ? last : first)?.focus()
     }
   }
-  const finish = () => {
-    setPlan([])
-    setSent(false)
-  }
-  const tip = (label: string, sub: string) => (e: React.PointerEvent) => setHover({ label, sub, x: e.clientX, y: e.clientY })
-
-  // Live series for the open village
-  const series = useMemo(() => {
-    if (!village || statusOf(village) !== 'connected') return null
-    const r = seed(village.id)
-    const base = village.mbps ?? 180
-    const speed = Array.from({ length: 48 }, (_, i) => Math.max(40, base * (0.78 + 0.22 * Math.sin((i + tick) / 5) + r() * 0.12)))
-    const uptime = Array.from({ length: 30 }, () => (r() < 0.06 ? 'dip' : 'ok'))
-    return { speed, uptime, now: Math.round(speed[speed.length - 1]!) }
-  }, [village, tick, statusOf])
-
-  const clock = now.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
-
   return (
-    <div className="tm" data-shown={shown || undefined} role="dialog" aria-modal="true" aria-label={`${T.app}: ${T.title.join(' ')}`}>
-      <div className="tm__backdrop" onClick={close} />
-      <div className="tm__app">
-        <nav className="tm-rail" aria-label={T.app}>
-          <img className="tm-rail__logo" src="/favicon.svg" alt="Desalink" width={32} height={32} />
-          <button type="button" className="tm-rail__btn" data-on aria-label="Overview" aria-current="page"><LayoutGrid size={20} /></button>
-          <button type="button" className="tm-rail__btn" aria-label="Map"><MapIcon size={20} /></button>
-          <button type="button" className="tm-rail__btn" aria-label="Rollouts"><Route size={20} /></button>
-          <button type="button" className="tm-rail__btn" aria-label="Reports"><BarChart3 size={20} /></button>
-          <span className="tm-rail__spacer" />
-          <button type="button" className="tm-rail__btn" aria-label="Settings"><Settings size={20} /></button>
-        </nav>
-
-        <div className="tm-main">
-          <div className="tm-stage" ref={stage}>
-            {/* The map, in stage pixels with the camera on the map group */}
-            <svg className="tm-map" width={size.w} height={size.h} viewBox={`0 0 ${size.w} ${size.h}`}>
-              <defs>
-                <radialGradient id="tm-fade-g" cx="0.5" cy="0.5" r="0.62">
-                  <stop offset="0.72" stopColor="#fff" />
-                  <stop offset="1" stopColor="#000" />
-                </radialGradient>
-                <mask id="tm-fade" maskContentUnits="objectBoundingBox">
-                  <rect width="1" height="1" fill="url(#tm-fade-g)" />
-                </mask>
-                <radialGradient id="tm-vignette" cx="58%" cy="52%" r="72%">
-                  <stop offset="0.5" stopColor="#07080a" stopOpacity="0" />
-                  <stop offset="1" stopColor="#07080a" stopOpacity="0.9" />
-                </radialGradient>
-              </defs>
-              <g className="tm-cam" style={{ transform: `translate(${camera.tx}px, ${camera.ty}px) scale(${camera.s})` }}>
-                <image href="/images/terminal-terrain.jpg" x={0} y={0} width={VIEW.w} height={VIEW.h} preserveAspectRatio="none" mask="url(#tm-fade)" onClick={() => pickZone(null)} />
-                <path d={`M-3000 -3000H4000V4000H-3000Z${DISTRICT}`} fillRule="evenodd" className="tm-outside" onClick={() => pickZone(null)} />
-                {ZONES.map((z) => (
-                  <path
-                    key={z.id}
-                    d={z.path}
-                    className="tm-zone"
-                    data-on={z.id === zoneId || undefined}
-                    data-dim={(zoneId && z.id !== zoneId) || undefined}
-                    tabIndex={0}
-                    role="button"
-                    aria-label={`${z.name}, ${zoneCoverage(z.id)}% ${T.coverage.toLowerCase()}`}
-                    onClick={() => pickZone(z.id)}
-                    onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), pickZone(z.id))}
-                    onPointerMove={tip(z.name, `${zoneCoverage(z.id)}% ${T.coverage.toLowerCase()} · ${VILLAGES.filter((v) => v.zone === z.id).length} ${T.villages}`)}
-                    onPointerLeave={() => setHover(null)}
-                  />
-                ))}
-                {RIVERS.map((r, i) => (
-                  <path key={i} d={r.d} className="tm-river" data-main={r.main || undefined} />
-                ))}
-                {ROADS_MINOR.map((d, i) => (
-                  <path key={i} d={d} className="tm-road tm-road--minor" />
-                ))}
-                {ROADS_MAJOR.map((d, i) => (
-                  <path key={i} d={d} className="tm-road" />
-                ))}
-                <path d={DISTRICT} className="tm-district" />
-                {ZONES.map((z) => (
-                  <text key={z.id} className="tm-zlabel" data-hide={zone ? '' : undefined} style={{ transform: `translate(${z.cx}px, ${z.cy}px) scale(${1 / camera.s})` }}>
-                    {z.name.toUpperCase()}
-                  </text>
-                ))}
-                {VILLAGES.map((v, i) => {
-                  const st = statusOf(v)
-                  const match = filter === 'all' || filter === st
-                  return (
-                    <g
-                      key={v.id}
-                      className="tm-pin"
-                      data-status={st}
-                      data-on={v.id === villageId || undefined}
-                      data-plan={(plan.includes(v.id) && st !== 'scheduled') || undefined}
-                      data-dim={!match || undefined}
-                      style={{ transform: `translate(${v.x}px, ${v.y}px) scale(${1 / camera.s})`, ['--i' as string]: i % 23 }}
-                      tabIndex={0}
-                      role="button"
-                      aria-label={`${v.name}, ${statusText(st)}`}
-                      onClick={(e) => (e.stopPropagation(), pickVillage(v))}
-                      onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), pickVillage(v))}
-                      onPointerMove={(e) => (e.stopPropagation(), tip(v.name, `${v.homes} ${T.planHomes} · ${statusText(st)}`)(e))}
-                      onPointerLeave={() => setHover(null)}
-                    >
-                      <circle className="tm-pin__hit" r={10} />
-                      {st === 'connected' && <circle className="tm-pin__pulse" r={4} />}
-                      <circle className="tm-pin__glow" r={8} />
-                      <circle className="tm-pin__dot" r={st === 'connected' ? 2.6 : 4} />
-                    </g>
-                  )
-                })}
-                <g className="tm-town" style={{ transform: `translate(${TOWN.x}px, ${TOWN.y}px) scale(${1 / camera.s})` }}>
-                  <rect x={-5} y={-5} width={10} height={10} rx={2} />
-                  <text x={11} y={4}>{TOWN.name}</text>
-                </g>
-              </g>
-              <rect width={size.w} height={size.h} fill="url(#tm-vignette)" pointerEvents="none" />
-            </svg>
-
-            {/* Satellite passes, sweeping slowly across the view */}
-            <svg className="tm-sats" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden>
-              {[
-                { d: 'M-40 520 C 300 360, 640 200, 1040 40', dur: 26 },
-                { d: 'M-40 120 C 320 220, 700 360, 1040 600', dur: 34 },
-                { d: 'M200 -40 C 380 220, 560 420, 760 640', dur: 42 },
-              ].map((t, i) => (
-                <g key={i}>
-                  <path d={t.d} id={`tm-orbit-${i}`} className="tm-orbit" />
-                  <circle r="2.5" className="tm-sat">
-                    <animateMotion dur={`${t.dur}s`} begin={`${-i * 9}s`} repeatCount="indefinite">
-                      <mpath href={`#tm-orbit-${i}`} />
-                    </animateMotion>
-                  </circle>
-                </g>
-              ))}
-            </svg>
-
-            <div className="tm-title" aria-hidden>
-              {T.title[0]}
-              <br />
-              {T.title[1]}
-            </div>
-
-            <header className="tm-top">
-              <nav className="tm-crumb" aria-label="Breadcrumb">
-                <button type="button" onClick={() => pickZone(null)} data-on={!zone || undefined}>{T.district}</button>
-                <span className="tm-crumb__zone" data-on={zone ? '' : undefined}>
-                  <ChevronRight size={14} aria-hidden />
-                  <span>{zone?.name ?? ''}</span>
-                </span>
-              </nav>
-              <div className="tm-live" aria-live="off">
-                <span className="tm-live__badge"><i />{T.live}</span>
-                <span className="tm-live__item"><small>{T.throughput}</small><b><Count value={throughput} format={(n) => n.toFixed(1)} duration={500} /></b><em>Gbps</em></span>
-                <span className="tm-live__item"><small>{T.online}</small><b><Count value={online} /></b><em>/ {VILLAGES.length}</em></span>
-                <span className="tm-live__item"><small>{T.latency}</small><b><Count value={latency} duration={500} /></b><em>ms</em></span>
-                <span className="tm-live__clock">{clock}</span>
-              </div>
-              <div className="tm-seg" role="radiogroup" aria-label="Filter">
-                <span className="tm-seg__pill" style={{ transform: `translateX(${['all', 'none', 'scheduled'].indexOf(filter) * 100}%)` }} aria-hidden />
-                {(['all', 'none', 'scheduled'] as Filter[]).map((f) => (
-                  <button key={f} type="button" role="radio" aria-checked={filter === f} data-on={filter === f || undefined} onClick={() => setFilter(f)}>
-                    {f === 'all' ? T.all : f === 'none' ? T.none : T.scheduled}
-                  </button>
-                ))}
-              </div>
-              <button ref={closeBtn} type="button" className="tm-close" onClick={close} aria-label={T.close}>
-                <X size={18} />
-                <kbd>Esc</kbd>
-              </button>
-            </header>
-
-            <div className="tm-zoom" role="group" aria-label="Zoom">
-              <button type="button" onClick={() => setZoom((z) => Math.min(1.8, +(z + 0.2).toFixed(1)))} aria-label="Zoom in" disabled={!!zone}><Plus size={16} /></button>
-              <button type="button" onClick={() => setZoom((z) => Math.max(0.8, +(z - 0.2).toFixed(1)))} aria-label="Zoom out" disabled={!!zone}><Minus size={16} /></button>
-              <button type="button" onClick={() => (pickZone(null), setZoom(1))} aria-label={T.reset}><Maximize size={15} /></button>
-            </div>
-            <div className="tm-hint" data-on={!zone || undefined} aria-hidden>{T.hint}</div>
-            <div className="tm-credit">© OpenStreetMap contributors · SRTM</div>
-
-            {/* Trays: the area panel, with a village tray stacked over it */}
-            <aside className="tm-trays" data-depth={village ? 2 : 1}>
-              <section className="tm-tray tm-tray--area" aria-label={zone?.name ?? T.district}>
-                <div className="tm-tray__in">
-                  <div className="tm-tray__swap" key={zoneId ?? 'district'}>
-                    <div className="tm-tray__kicker">{zone ? T.district : 'Sarawak'}</div>
-                    <div className="tm-tray__name">{zone?.name ?? T.district}</div>
-                    <div className="tm-chips">
-                      <span className="tm-chip">{zone ? `${stats.vs.length} ${T.villages}` : `${ZONES.length} ${T.zones} · ${VILLAGES.length} ${T.villages}`}</span>
-                      <span className="tm-chip" data-tone={stats.without ? 'warn' : 'ok'}>
-                        <i />
-                        {stats.without} {T.without}
-                      </span>
-                    </div>
-                  </div>
-                  <div className="tm-grid">
-                    <Stat label={T.homes} value={stats.homes} />
-                    <Stat label={T.coverage} value={stats.coverage} unit="%" />
-                  </div>
-                  <div className="tm-meter" aria-hidden>
-                    <i style={{ transform: `scaleX(${stats.coverage / 100})` }} />
-                  </div>
-                  {zone ? (
-                    <>
-                      <div className="tm-label">{T.perVillage}</div>
-                      <div className="tm-bars" aria-hidden>
-                        {stats.vs.map((v) => (
-                          <i key={v.id} data-status={statusOf(v)} style={{ transform: `scaleY(${v.homes / 160})` }} />
-                        ))}
-                      </div>
-                      <div className="tm-label">{T.villageList}</div>
-                      <List label={T.villageList}>
-                        {[...stats.vs].sort((a, b) => (a.status === b.status ? 0 : a.status === 'none' ? -1 : 1)).map((v) => {
-                          const st = statusOf(v)
-                          return (
-                            <button key={v.id} type="button" role="listitem" data-row className="tm-row" onClick={() => pickVillage(v)}>
-                              <i className="tm-dot" data-status={st} data-plan={(plan.includes(v.id) && st !== 'scheduled') || undefined} />
-                              <span className="tm-row__name">{v.name}</span>
-                              <span className="tm-row__meta" data-status={st}>{st === 'scheduled' ? T.scheduled : plan.includes(v.id) ? T.inPlan : st === 'connected' ? `${v.homes}` : statusText(st)}</span>
-                            </button>
-                          )
-                        })}
-                      </List>
-                    </>
-                  ) : (
-                    <>
-                      <div className="tm-label">{T.zoneList}</div>
-                      <List label={T.zoneList}>
-                        {ZONES.map((z) => {
-                          const c = zoneCoverage(z.id)
-                          return (
-                            <button key={z.id} type="button" role="listitem" data-row className="tm-row" onClick={() => pickZone(z.id)}>
-                              <span className="tm-row__name">{z.name}</span>
-                              <span className="tm-row__bar" aria-hidden><i style={{ transform: `scaleX(${c / 100})` }} /></span>
-                              <span className="tm-row__meta">{c}%</span>
-                            </button>
-                          )
-                        })}
-                      </List>
-                    </>
-                  )}
-                </div>
-              </section>
-
-              <section className="tm-tray tm-tray--village" aria-label={village?.name} aria-hidden={!village}>
-                <div className="tm-tray__in" ref={villageScroll}>
-                  {village && (() => {
-                    const st = statusOf(village)
-                    const inPlan = plan.includes(village.id)
-                    const bx = (village.x / VIEW.w) * 100, by = (village.y / VIEW.h) * 100
-                    return (
-                      <div className="tm-tray__swap" key={village.id}>
-                        <button type="button" className="tm-back" onClick={() => setVillageId(null)}>
-                          <ChevronLeft size={16} />
-                          {ZONES.find((z) => z.id === village.zone)?.name}
-                        </button>
-                        <div className="tm-tray__name">{village.name}</div>
-                        <div className="tm-site" style={{ backgroundPosition: `${bx}% ${by}%` }}>
-                          <span className="tm-site__ring" data-status={st} />
-                          <span className="tm-site__label">{T.site} · {(1.4 - (village.y / VIEW.h) * 0.57).toFixed(3)}°N {(110.36 + (village.x / VIEW.w) * 0.68).toFixed(3)}°E</span>
-                          <span className="tm-site__status" data-status={st}>
-                            <i />
-                            <Roll variant="fade">{st === 'scheduled' ? T.scheduled : inPlan ? T.inPlan : statusText(st)}</Roll>
-                          </span>
-                        </div>
-                        <div className="tm-grid tm-grid--3">
-                          <Stat label={T.homes} value={village.homes} />
-                          <div className="tm-stat">
-                            <span className="tm-stat__label">{T.road}</span>
-                            <span className="tm-stat__value">{village.km}<small>km</small></span>
-                          </div>
-                          <div className="tm-stat">
-                            <span className="tm-stat__label">{T.speed}</span>
-                            <span className="tm-stat__value">{series ? <Count value={series.now} duration={500} /> : '—'}{series && <small>Mbps</small>}</span>
-                          </div>
-                        </div>
-                        {series ? (
-                          <>
-                            <div className="tm-label tm-label--row"><span>{T.speed24}</span><span className="tm-ping"><i />{T.lastPing} {1 + (tick % 3)}{T.ago}</span></div>
-                            <Spark data={series.speed} max={260} />
-                            <div className="tm-label">{T.uptime30}</div>
-                            <div className="tm-uptime" aria-hidden>
-                              {series.uptime.map((u, i) => <i key={i} data-dip={u === 'dip' || undefined} />)}
-                            </div>
-                          </>
-                        ) : st === 'none' ? (
-                          <>
-                            <div className="tm-empty">{T.noSignal}</div>
-                            <button type="button" className="tm-action" data-on={inPlan || undefined} onClick={() => togglePlan(village.id)}>
-                              <span className="tm-action__icon">
-                                <Plus size={16} data-on={!inPlan || undefined} />
-                                <Check size={16} strokeWidth={2.5} data-on={inPlan || undefined} />
-                              </span>
-                              <Roll variant="fade">{inPlan ? T.inPlan : T.add}</Roll>
-                            </button>
-                          </>
-                        ) : (
-                          <div className="tm-note"><Check size={15} /> {T.onSite}</div>
-                        )}
-                        {series && <div className="tm-note"><Wifi size={15} /> {T.connected} · {village.mbps} Mbps</div>}
-                      </div>
-                    )
-                  })()}
-                </div>
-              </section>
-            </aside>
-
-            {/* The rollout plan: orange tray from the right */}
-            <aside className="tm-plan" data-on={plan.length > 0 || undefined} aria-label={T.plan} aria-hidden={plan.length === 0}>
-              <div className="tm-plan__head">
-                <span>{T.plan}</span>
-                <span className="tm-plan__count"><Count value={plan.length} /></span>
-              </div>
-              <div className="tm-plan__big"><Count value={planHomes} format={fmt} duration={600} /></div>
-              <div className="tm-plan__unit">{T.planHomes}</div>
-              <div className="tm-plan__list">
-                {planVillages.map((v) => (
-                  <div key={v.id} className="tm-plan__row">
-                    <span>{v.name}</span>
-                    {!sent && (
-                      <button type="button" onClick={() => togglePlan(v.id)} aria-label={`${T.remove} ${v.name}`}>
-                        <X size={14} />
-                      </button>
-                    )}
-                  </div>
-                ))}
-              </div>
-              <div className="tm-plan__foot">
-                {sent ? (
-                  <div className="tm-sent">
-                    <svg viewBox="0 0 40 40" width="40" height="40" aria-hidden>
-                      <circle cx="20" cy="20" r="18" />
-                      <path d="M12 20.5l5.5 5.5L28.5 14.5" />
-                    </svg>
-                    <div>
-                      <strong>{T.sent}</strong>
-                      <span>{T.onSite}</span>
-                    </div>
-                    <button type="button" className="tm-plan__btn tm-plan__btn--ghost" onClick={finish}>{T.done}</button>
-                  </div>
-                ) : (
-                  <button ref={sendBtn} type="button" className="tm-plan__btn" onClick={send} disabled={!plan.length}>
-                    <Send size={16} />
-                    {T.send}
-                  </button>
-                )}
-              </div>
-            </aside>
-
-            <div className="tm-tip" data-on={hover ? '' : undefined} style={lastTip.current ? { transform: `translate(${lastTip.current.x + 14}px, ${lastTip.current.y + 14}px)` } : undefined} aria-hidden>
-              <strong>{lastTip.current?.label}</strong>
-              <span>{lastTip.current?.sub}</span>
-            </div>
-          </div>
-        </div>
-      </div>
+    <div className="tm" ref={el} tabIndex={-1} data-shown={shown || undefined} role="dialog" aria-modal="true" aria-label={T.app} onKeyDown={trap}>
+      <Console onClose={close} />
     </div>
   )
 }

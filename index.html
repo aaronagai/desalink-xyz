@@ -259,7 +259,7 @@
         <button type="button" class="btn btn--ghost" id="demoOpen" aria-haspopup="dialog">View live demo</button>
       </div>
       <div class="demo-host demo-host--terminal reveal" id="terminalDemo" role="img"
-             aria-label="Desalink Terminal on an iPad: Serian Overview, a map of the zones of the district. Mukim Tebakang is selected and turns orange, showing 312 households at 38% coverage; Kampung Tebakang, with 120 homes and no coverage, is requested for installation, and a rollout plan of 2 villages and 184 homes with technicians on site in 24 to 48 hours slides in."></div>
+             aria-label="Desalink Terminal on an iPad: a black dashboard with a lit Starlink dish and live ping and latency on the left, and a map of all 170 villages in Serian district on the right. Kampung Riih Mawang, with 152 homes and no coverage, is opened and added to a rollout plan of 2 villages and 271 homes, and the request is sent."></div>
     </section>
 
     <!-- ====== FAST DEPLOYMENT ====== -->
@@ -499,10 +499,10 @@
       var load = function () {
         if (loaded) return; loaded = true;
         var css = document.createElement('link');
-        css.rel = 'stylesheet'; css.href = '/js/demos.css?v=8';
+        css.rel = 'stylesheet'; css.href = '/js/demos.css?v=9';
         document.head.appendChild(css);
         var js = document.createElement('script');
-        js.src = '/js/demos.js?v=8'; js.defer = true;
+        js.src = '/js/demos.js?v=9'; js.defer = true;
         document.body.appendChild(js);
       };
       // "View live demo" opens the interactive Terminal (loading the bundle first if needed)
