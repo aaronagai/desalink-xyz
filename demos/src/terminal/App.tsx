@@ -1,9 +1,9 @@
 import { createPortal } from 'react-dom'
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ArrowDownUp, ChartNoAxesColumnIncreasing, Check, ChevronLeft, ChevronRight, ClipboardList, Gauge, Globe, House, MapPin, ScanLine, Search, Wifi, WifiOff, X } from 'lucide-react'
-import { ZONES } from './geo'
+import { ArrowDownUp, ChartNoAxesColumnIncreasing, Check, ChevronLeft, ChevronRight, ClipboardList, Gauge, Globe, House, Landmark, Search, Wifi, WifiOff, X } from 'lucide-react'
+import { SEATS } from './geo'
 import {
-  STEP, T, VILLAGES, coords, fmt, mean, median, rangeOf, sample, series, showVal, unitOf, villageOf, zoneOf,
+  STEP, T, VILLAGES, coords, fmt, mean, median, rangeOf, sample, series, showVal, unitOf, villageOf, villagesIn, zoneOf,
   type Filter, type Metric, type Screen, type Status, type Village,
 } from './model'
 import { Dish, warmDish } from './kit'
@@ -12,7 +12,8 @@ import './app.css'
 
 // The Desalink Terminal, laid out like the Starlink app: a black column of
 // pages that push and pop (home with the lit dish, statistics, villages, one
-// village, speed test, rollout plan) beside a map of every village in Serian.
+// village, speed test, rollout plan) beside a map of Sarawak's 82 state
+// constituencies and the villages in each.
 // On a phone the column is the whole app and the map takes the dish's place
 // at the top of the home and zone pages.
 
@@ -39,7 +40,7 @@ const icon = { size: 20, strokeWidth: 1.4 } as const
 const coverageOf = (vs: Village[], st: Record<string, Status>) => {
   const homes = vs.reduce((n, v) => n + v.homes, 0)
   const on = vs.filter((v) => st[v.id] === 'connected').reduce((n, v) => n + v.homes, 0)
-  return { homes, off: homes - on, pct: Math.round((on / homes) * 100), none: vs.filter((v) => st[v.id] === 'none').length }
+  return { homes, off: homes - on, pct: homes ? Math.round((on / homes) * 100) : null, none: vs.filter((v) => st[v.id] === 'none').length }
 }
 const statusText = (s: Status) => (s === 'connected' ? T.online : s === 'scheduled' ? T.scheduled : T.offline)
 
@@ -104,7 +105,7 @@ function Row({ i, label, sub, onClick, dot, off }: { i: ReactNode; label: string
   )
 }
 
-function Segmented<V extends string>({ value, options, onChange, label }: { value: V; options: { v: V; t: string; n?: number }[]; onChange: (v: V) => void; label: string }) {
+function Segmented<V extends string>({ value, options, onChange, label }: { value: V; options: { v: V; t: string; n?: string }[]; onChange: (v: V) => void; label: string }) {
   const at = options.findIndex((o) => o.v === value)
   return (
     <div className="tm-seg" role="group" aria-label={label} style={{ gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))` }}>
@@ -120,7 +121,7 @@ function FilterBar() {
   const n = (s: Status) => VILLAGES.filter((v) => statuses[v.id] === s).length
   return (
     <Segmented<Filter> label={T.filter} value={filter} onChange={setFilter} options={[
-      { v: 'all', t: T.all, n: VILLAGES.length }, { v: 'none', t: T.none, n: n('none') }, { v: 'scheduled', t: T.scheduled, n: n('scheduled') },
+      { v: 'all', t: T.all, n: fmt(VILLAGES.length) }, { v: 'none', t: T.none, n: fmt(n('none')) }, { v: 'scheduled', t: T.scheduled, n: fmt(n('scheduled')) },
     ]} />
   )
 }
@@ -166,7 +167,7 @@ function Page({ title, id, children }: { title: string; id: string; children: Re
 // picture sits inside the scroller, so a swipe that starts on it still scrolls
 // the page natively; sideways drags turn it.
 function HeroPage({ kicker, title, status, art, tall, onKicker, isBack, children }: {
-  kicker: string; title: string; status: Status; art: ReactNode; tall?: boolean; onKicker?: () => void; isBack?: boolean; children: ReactNode
+  kicker: string; title: string; status?: Status; art: ReactNode; tall?: boolean; onKicker?: () => void; isBack?: boolean; children: ReactNode
 }) {
   const { back } = use()
   const root = useRef<HTMLDivElement>(null)
@@ -179,7 +180,7 @@ function HeroPage({ kicker, title, status, art, tall, onKicker, isBack, children
             {isBack && <button type="button" className="tm-icon" data-focus onClick={back} aria-label={T.back}><ChevronLeft {...icon} size={22} /></button>}
             <div className="tm-status__t">
               {onKicker ? <button type="button" className="tm-kicker" onClick={onKicker}>{kicker}<ChevronRight size={16} strokeWidth={1.6} /></button> : <span className="tm-kicker">{kicker}</span>}
-              <h2>{title}<i data-status={status} /></h2>
+              <h2>{title}{status && <i data-status={status} />}</h2>
             </div>
             <CloseBtn />
           </header>
@@ -200,12 +201,12 @@ function HomePage() {
   const c = coverageOf(VILLAGES, statuses)
   const planHomes = VILLAGES.filter((v) => plan.includes(v.id)).reduce((n, v) => n + v.homes, 0)
   return (
-    <HeroPage kicker={T.district} title={T.online} status="connected" art={narrow ? <MapSlot /> : <Dish mood="lit" arrive label={T.turnDish} />} tall={narrow} onKicker={() => go({ k: 'zones' })}>
+    <HeroPage kicker={T.state} title={T.online} status="connected" art={narrow ? <MapSlot /> : <Dish mood="lit" arrive label={T.turnDish} />} tall={narrow} onKicker={() => go({ k: 'zones' })}>
       <div className="tm-two"><MetricCard m="ping" v={null} /><MetricCard m="latency" v={null} /></div>
       <Rows>
         <Row i={<ChartNoAxesColumnIncreasing {...icon} />} label={T.statistics} onClick={() => go({ k: 'stats' })} />
-        <Row i={<Wifi {...icon} />} label={T.villages} sub={`${VILLAGES.length} ${T.village}`} onClick={() => (setFilter('all'), go({ k: 'villages' }))} />
-        <Row i={<ScanLine {...icon} />} label={T.coverage} sub={`${c.pct}% · ${ZONES.length} ${T.zones}`} onClick={() => go({ k: 'zones' })} />
+        <Row i={<Landmark {...icon} />} label={T.zones} sub={`${SEATS.length} ${T.seats} · ${c.pct}% ${T.coverage.toLowerCase()}`} onClick={() => go({ k: 'zones' })} />
+        <Row i={<Wifi {...icon} />} label={T.villages} sub={`${fmt(VILLAGES.length)} ${T.village}`} onClick={() => (setFilter('all'), go({ k: 'villages' }))} />
         <Row i={<ClipboardList {...icon} />} label={T.plan} dot={plan.length > 0} sub={plan.length ? `${plan.length} ${T.village} · ${fmt(planHomes)} ${T.homes}` : T.planEmpty} onClick={() => go({ k: 'plan' })} />
       </Rows>
       <hr />
@@ -216,32 +217,58 @@ function HomePage() {
           <button type="button" className="tm-btn" onClick={() => (setFilter('none'), go({ k: 'villages' }))}>{T.gapBtn}</button>
         </div>
       )}
-      <footer className="tm-foot"><b>DESALINK</b><span>Terminal</span></footer>
+      <footer className="tm-foot"><b>DESALINK</b><span>Terminal · {T.sample}</span></footer>
+      {narrow && <p className="tm-source">© OpenStreetMap contributors · SRTM · MECo</p>}
     </HeroPage>
   )
 }
 
 function ZonesPage() {
   const { go, statuses } = use()
+  const [q, setQ] = useState('')
   const c = coverageOf(VILLAGES, statuses)
+  const all = useMemo(() => SEATS.map((z) => ({ z, n: villagesIn(z.id).length, k: coverageOf(villagesIn(z.id), statuses) })), [statuses])
+  // "N23", "n.23" and "23" all find N.23; so does its parliament
+  const key = (t: string) => t.toLowerCase().replace(/[\s.]/g, '')
+  const hits = all.filter(({ z }) => key(`${z.id} ${z.name} ${z.par}`).includes(key(q)))
   return (
-    <Page title={T.coverage} id={T.district}>
-      <Pair a={[`${c.pct}`, '%', T.coverage]} b={[fmt(c.homes), '', T.households]} />
+    <Page title={T.zones} id={T.state}>
+      <SearchBox q={q} set={setQ} label={T.searchSeats} />
+      {!q && <Pair a={[`${c.pct}`, '%', T.coverage]} b={[fmt(c.homes), '', T.households]} />}
       <div className="tm-items">
-        {ZONES.map((z) => {
-          const vs = VILLAGES.filter((v) => v.zone === z.id), k = coverageOf(vs, statuses)
-          return (
-            <button key={z.id} type="button" className="tm-item" onClick={() => go({ k: 'zone', id: z.id })}>
-              <MapPin {...icon} />
-              <span className="tm-row__t"><b>{z.name}</b><span className="tm-sub">{vs.length} {T.village} · {k.none ? `${k.none} ${T.without}` : T.covered}</span></span>
-              <span className="tm-tag">{k.pct}%</span>
-              <ChevronRight {...icon} />
-            </button>
-          )
-        })}
+        {hits.map(({ z, n, k }) => (
+          <button key={z.id} type="button" className="tm-item tm-item--seat" onClick={() => go({ k: 'zone', id: z.id })}>
+            <span className="tm-code">{z.id}</span>
+            <span className="tm-row__t"><b>{z.name}</b><span className="tm-sub">{n ? `${n} ${T.village} · ${k.none ? `${k.none} ${T.toConnect}` : T.covered}` : T.emptyTitle}</span></span>
+            {k.pct !== null && <span className="tm-tag">{k.pct}%</span>}
+            <ChevronRight {...icon} />
+          </button>
+        ))}
+        {!hits.length && <p className="tm-none">{T.noSeat}</p>}
       </div>
     </Page>
   )
+}
+function SearchBox({ q, set, label }: { q: string; set: (q: string) => void; label: string }) {
+  return (
+    <label className="tm-search">
+      <Search size={18} strokeWidth={1.5} />
+      <input value={q} onChange={(e) => set(e.target.value)} placeholder={label} aria-label={label} autoComplete="off" spellCheck={false} />
+      {q && <button type="button" onClick={() => set('')} aria-label={T.clear}><X size={16} strokeWidth={1.5} /></button>}
+    </label>
+  )
+}
+// A long list of villages, drawn a screenful or two at a time as it is scrolled
+function VillageList({ vs, zone }: { vs: Village[]; zone?: boolean }) {
+  const [n, setN] = useState(60)
+  const end = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (n >= vs.length) return
+    const io = new IntersectionObserver(([e]) => e!.isIntersecting && setN((k) => k + 80), { root: end.current!.closest('.tm-scroll'), rootMargin: '1200px' })
+    io.observe(end.current!)
+    return () => io.disconnect()
+  }, [n, vs])
+  return <div className="tm-items">{vs.slice(0, n).map((v) => <VillageCard key={v.id} v={v} zone={zone} />)}<div ref={end} /></div>
 }
 
 function Pair({ a, b }: { a: [string, string, string]; b: [string, string, string] }) {
@@ -255,36 +282,30 @@ function Pair({ a, b }: { a: [string, string, string]; b: [string, string, strin
 function ZonePage({ id }: { id: string }) {
   const { statuses, narrow } = use()
   const z = zoneOf(id)!
-  const vs = useMemo(() => VILLAGES.filter((v) => v.zone === id).sort((a, b) => (a.status === 'none' ? 0 : 1) - (b.status === 'none' ? 0 : 1) || a.name.localeCompare(b.name)), [id])
+  const vs = useMemo(() => [...villagesIn(id)].sort((a, b) => (a.status === 'none' ? 0 : 1) - (b.status === 'none' ? 0 : 1) || a.name.localeCompare(b.name)), [id])
   const c = coverageOf(vs, statuses)
-  const body = (
+  const ref = `${z.id} · ${z.par}`
+  const body = vs.length ? (
     <>
       <Pair a={[`${c.pct}`, '%', T.coverage]} b={[fmt(c.homes), '', T.households]} />
-      <div className="tm-items">{vs.map((v) => <VillageCard key={v.id} v={v} />)}</div>
+      <VillageList vs={vs} />
     </>
-  )
-  if (narrow) return <HeroPage kicker={T.district} title={z.name} status={c.none ? 'none' : 'connected'} art={<MapSlot />} tall isBack>{body}</HeroPage>
-  return <Page title={z.name} id={`${vs.length} ${T.village}`}>{body}</Page>
+  ) : <div className="tm-box tm-box--solid"><h3>{T.emptyTitle}</h3><p>{T.emptyBody}</p></div>
+  if (narrow) return <HeroPage kicker={ref} title={z.name} status={!vs.length ? undefined : c.none ? 'none' : 'connected'} art={<MapSlot />} tall isBack>{body}</HeroPage>
+  return <Page title={z.name} id={ref}>{body}</Page>
 }
 
 function VillagesPage() {
   const { filter, statuses } = use()
   const [q, setQ] = useState('')
   const vs = useMemo(() => VILLAGES
-    .filter((v) => (filter === 'all' || statuses[v.id] === filter) && `${v.name} ${zoneOf(v.zone)!.name}`.toLowerCase().includes(q.trim().toLowerCase()))
+    .filter((v) => (filter === 'all' || statuses[v.id] === filter) && `${v.name} ${v.zone} ${zoneOf(v.zone)!.name}`.toLowerCase().includes(q.trim().toLowerCase()))
     .sort((a, b) => a.name.localeCompare(b.name)), [filter, statuses, q])
   return (
-    <Page title={T.villages} id={T.district}>
-      <label className="tm-search">
-        <Search size={18} strokeWidth={1.5} />
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={T.search} aria-label={T.search} autoComplete="off" spellCheck={false} />
-        {q && <button type="button" onClick={() => setQ('')} aria-label={T.clear}><X size={16} strokeWidth={1.5} /></button>}
-      </label>
+    <Page title={T.villages} id={T.state}>
+      <SearchBox q={q} set={setQ} label={T.search} />
       <FilterBar />
-      <div className="tm-items">
-        {vs.map((v) => <VillageCard key={v.id} v={v} zone />)}
-        {!vs.length && <p className="tm-none">{T.noMatch}</p>}
-      </div>
+      {vs.length ? <VillageList key={filter + q} vs={vs} zone /> : <p className="tm-none">{T.noMatch}</p>}
     </Page>
   )
 }
@@ -315,7 +336,7 @@ function VillagePage({ id }: { id: string }) {
       <dl className="tm-facts">
         <div><dt>{T.households}</dt><dd>{v.homes}</dd></div>
         <div><dt>{T.road}</dt><dd>{v.km} km</dd></div>
-        <div><dt>{T.zone}</dt><dd>{zoneOf(v.zone)!.name}</dd></div>
+        <div><dt>{T.zone}</dt><dd>{v.zone} {zoneOf(v.zone)!.name}</dd></div>
         <div><dt>{T.location}</dt><dd className="tm-mono">{coords(v)}</dd></div>
       </dl>
     </HeroPage>
@@ -324,7 +345,7 @@ function VillagePage({ id }: { id: string }) {
 
 function StatsPage({ v }: { v: Village | null }) {
   return (
-    <Page title={T.statistics} id={v ? v.name : T.district}>
+    <Page title={T.statistics} id={v ? v.name : T.state}>
       <div className="tm-items">
         {(['ping', 'latency', 'power', 'throughput'] as Metric[]).map((m) => <MetricCard key={m} m={m} v={v} />)}
         <div className="tm-metric tm-metric--flat"><span className="tm-metric__head">{T.outages}</span><span className="tm-sub">{T.noOutages}</span></div>
@@ -346,7 +367,7 @@ function MetricPage({ m, v }: { m: Metric; v: Village | null }) {
     return b
   }, [m, v, now])
   return (
-    <Page title={TITLE[m]} id={v ? coords(v) : T.district}>
+    <Page title={TITLE[m]} id={v ? coords(v) : T.state}>
       <Pair
         a={[showVal(m, v, m === 'latency' ? median(data) : mean(data)), u, m === 'latency' ? T.median : T.average]}
         b={[showVal(m, v, data[data.length - 1]!), u, m === 'latency' ? T.latest : T.current]}
@@ -418,7 +439,7 @@ function PlanPage() {
   const vs = VILLAGES.filter((v) => (sent ?? plan).includes(v.id))
   const homes = vs.reduce((n, v) => n + v.homes, 0)
   return (
-    <Page title={T.plan} id={T.district}>
+    <Page title={T.plan} id={T.state}>
       {vs.length > 0 && <Pair a={[String(vs.length), '', T.villages]} b={[fmt(homes), '', T.households]} />}
       {sent ? (
         <div className="tm-box tm-box--solid" role="status">

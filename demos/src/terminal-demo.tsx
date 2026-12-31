@@ -4,28 +4,33 @@ import { Phone } from './kit/phone'
 import { Tablet } from './tablet'
 import { langOf } from './lang'
 import { Console } from './terminal/App'
-import type { Screen } from './terminal/model'
+import { VILLAGES, type Screen } from './terminal/model'
 import './terminal-demo.css'
 
 // The real Terminal, played by a script on an iPad (on a phone, in a phone):
-// every village in Serian on one map. The operator taps one without coverage,
-// its page opens on red ground, one tap adds it to the rollout plan, and the
-// request goes out; the village turns blue on the map.
+// Sarawak's 82 constituencies on one map. The operator opens Bukit Semuja and
+// a village there without coverage; one tap adds it to the rollout plan, and
+// the request goes out; the village turns blue on the map.
 
-const VILLAGE = 'v21' // Kampung Riih Mawang, Tebakang, 152 homes
-const OTHER = 'v24' // Kampung Lanchang SDA, already in the plan
+const SEAT = 'N.23'
+const find = (name: string) => VILLAGES.find((v) => v.zone === SEAT && v.name === name)!.id
+const VILLAGE = find('Kampung Riih Mawang') // 152 homes
+const OTHER = find('Kampung Slabi Belala') // 142 homes, already in the plan
 
 type S = { stack: Screen[]; plan: string[]; sent: string[] | null }
 const HOME: Screen = { k: 'home' }
-const AT: Screen[] = [HOME, { k: 'zone', id: 'tebakang' }, { k: 'village', id: VILLAGE }]
+const AT: Screen[] = [HOME, { k: 'zone', id: SEAT }, { k: 'village', id: VILLAGE }]
 const initial: S = { stack: [HOME], plan: [OTHER], sent: null }
 const poster: S = { stack: AT, plan: [OTHER], sent: null }
 
 async function script(a: Act<S>) {
   await a.wait(1800)
   await a.click({ at: 'pin', x: 0.5, y: 0.5 })
+  await a.set({ stack: AT.slice(0, 2) })
+  await a.wait(2600)
+  await a.click({ at: 'pin', x: 0.5, y: 0.5 })
   await a.set({ stack: AT })
-  await a.wait(2200)
+  await a.wait(2000)
   await a.click({ at: 'add', x: 0.6, y: 0.5 })
   await a.set({ plan: [OTHER, VILLAGE] })
   await a.wait(900)

@@ -1,13 +1,32 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { Minus, Navigation, Plus } from 'lucide-react'
-import { DISTRICT, RIVERS, ROADS_MAJOR, ROADS_MINOR, TOWN, VIEW, ZONES } from './geo'
-import { T, VILLAGES, coords, shortName, zoneOf, type Filter, type Status, type Village } from './model'
+import { ROADS, SEATS, STATE, VIEW } from './geo'
+import { T, VILLAGES, coords, shortName, villagesIn, zoneOf, type Filter, type Status, type Village } from './model'
 
 // The flat map, for browsers that cannot draw the 3D one (Map3D.tsx).
-// Every village on one map: Serian's real outline, rivers and roads over its
-// terrain, in greys. White dots are online, red rings have no coverage, blue
-// is scheduled. Drag to pan, scroll to zoom, click a zone or a village. The
-// open village gets the house marker and a beam from above.
+// Sarawak's 82 constituencies over its terrain, in greys. White dots are
+// online, red have no coverage, blue is scheduled. Drag to pan, scroll to zoom,
+// click a constituency or a village. The open village gets the house marker
+// and a beam from above.
+
+/** Cities named on the map of the whole state, to find one's way by */
+export const CITIES = ([['Kuching', 110.344, 1.557], ['Sibu', 111.831, 2.288], ['Bintulu', 113.047, 3.187], ['Miri', 113.991, 4.399], ['Limbang', 115.008, 4.756]] as const).map(([name, lon, lat]) => {
+  const m = (l: number) => Math.log(Math.tan(Math.PI / 4 + (l * Math.PI) / 360)), a = m(VIEW.lat[1]!), b = m(VIEW.lat[0]!)
+  return { name, left: lon > 113, x: ((lon - VIEW.lon[0]!) / (VIEW.lon[1]! - VIEW.lon[0]!)) * VIEW.w, y: ((a - m(lat)) / (a - b)) * VIEW.h }
+})
+const bySize = [...SEATS].sort((a, b) => (b.box[2]! - b.box[0]!) * (b.box[3]! - b.box[1]!) - (a.box[2]! - a.box[0]!) * (a.box[3]! - a.box[1]!))
+/** The constituencies whose names fit on the state map without touching, largest first */
+export function nameSeats(at: (x: number, y: number) => [number, number], w: number, h: number, small: boolean) {
+  const taken = CITIES.map((c) => { const [x, y] = at(c.x, c.y); const l = 14 + c.name.length * 7.5; return c.left ? [x - l, y - 9, x + 6, y + 9] : [x - 6, y - 9, x + l, y + 9] })
+  return bySize.filter((z) => {
+    const [x, y] = at(z.cx, z.cy), half = z.name.length * (small ? 3 : 3.6) + 5, r = [x - half, y - 13, x + half, y + 6]
+    // A name much wider than its constituency would seem to belong to the neighbours
+    const wide = Math.abs(at(z.box[2]!, z.cy)[0] - at(z.box[0]!, z.cy)[0])
+    if (half * 2 > wide * 1.5 || r[0]! < 0 || r[2]! > w || r[1]! < 60 || r[3]! > h || taken.some((t) => r[0]! < t[2]! && r[2]! > t[0]! && r[1]! < t[3]! && r[3]! > t[1]!)) return false
+    taken.push(r)
+    return true
+  }).map((z) => z.id)
+}
 
 export type MapProps = {
   zoneId: string | null
@@ -47,9 +66,9 @@ export const MapView = memo(function MapView({ zoneId, villageId, filter, status
     setTip(null)
   }, [zoneId, villageId])
 
-  // Fit the district, or the zone, in the free space
+  // Fit the state, or the constituency, in the free space
   const base = useMemo(() => {
-    const [x0, y0, x1, y1] = zone ? zone.box : [66, 54, 930, 790]
+    const [x0, y0, x1, y1] = zone ? zone.box : [0, 0, VIEW.w, VIEW.h]
     const pad = hero ? { t: 96, b: 26, x: 18 } : { t: 92, b: 64, x: 56 }
     const s = Math.min((size.w - pad.x * 2) / (x1 - x0), (size.h - pad.t - pad.b) / (y1 - y0))
     // The open village sits right of and below the middle of its zone's view, clear of the header
@@ -61,7 +80,7 @@ export const MapView = memo(function MapView({ zoneId, villageId, filter, status
 
   const zoomAt = (f: number, mx: number, my: number) =>
     setView((v) => {
-      const k = Math.min(8, Math.max(0.8, v.k * f)), r = k / v.k
+      const k = Math.min(12, Math.max(0.8, v.k * f)), r = k / v.k
       return { k, x: mx - r * (mx - v.x), y: my - r * (my - v.y) }
     })
   useEffect(() => {
@@ -106,8 +125,8 @@ export const MapView = memo(function MapView({ zoneId, villageId, filter, status
   }
 
   const text = (st: Status) => (st === 'connected' ? T.online : st === 'scheduled' ? T.scheduled : T.none)
-  const stats = useMemo(() => Object.fromEntries(ZONES.map((z) => {
-    const vs = VILLAGES.filter((v) => v.zone === z.id)
+  const stats = useMemo(() => Object.fromEntries(SEATS.map((z) => {
+    const vs = villagesIn(z.id)
     return [z.id, { n: vs.length, none: vs.filter((v) => statuses[v.id] === 'none').length }]
   })), [statuses])
 
@@ -115,7 +134,7 @@ export const MapView = memo(function MapView({ zoneId, villageId, filter, status
   const labels = useMemo(() => {
     if (!zone) return []
     const taken: number[][] = []
-    const order = VILLAGES.filter((v) => v.zone === zone.id).sort((a, b) => (statuses[a.id] === 'none' ? 0 : 1) - (statuses[b.id] === 'none' ? 0 : 1))
+    const order = [...villagesIn(zone.id)].sort((a, b) => (statuses[a.id] === 'none' ? 0 : 1) - (statuses[b.id] === 'none' ? 0 : 1))
     if (village) taken.push([village.x * s - 24, village.y * s - 24, village.x * s + 24, village.y * s + 24], [village.x * s - village.name.length * 4, village.y * s + 14, village.x * s + village.name.length * 4, village.y * s + 40])
     const out: { v: Village; left: boolean }[] = []
     for (const v of order) {
@@ -130,6 +149,7 @@ export const MapView = memo(function MapView({ zoneId, villageId, filter, status
     }
     return out
   }, [zone, village, villageId, s, statuses, hero, base.tx, size.w])
+  const named = useMemo(() => nameSeats((x, y) => [x * base.s + base.tx, y * base.s + base.ty], size.w, size.h, !!hero), [base, size, hero])
   const at = (p: { x: number; y: number }) => ({ transform: `translate(${p.x}px, ${p.y}px) scale(${1 / s})` })
 
   return (
@@ -145,16 +165,9 @@ export const MapView = memo(function MapView({ zoneId, villageId, filter, status
         </defs>
         <g className="tm-cam" style={{ transform: `translate(${tx}px, ${ty}px) scale(${s})` }}>
           <image href="/images/terminal-terrain-mono.jpg" width={VIEW.w} height={VIEW.h} preserveAspectRatio="none" onClick={pick(() => onZone(null))} />
-          <path d={`M-3000 -3000H4000V4000H-3000Z${DISTRICT}`} fillRule="evenodd" className="tm-outside" onClick={pick(() => onZone(null))} />
-          {RIVERS.map((r, i) => <path key={i} d={r.d} className="tm-river" data-main={r.main || undefined} />)}
-          {ROADS_MINOR.map((d, i) => <path key={i} d={d} className="tm-road tm-road--minor" />)}
-          {ROADS_MAJOR.map((d, i) => <path key={i} d={d} className="tm-road" />)}
-          {/* The survey's own edges melt into the black */}
-          <rect x={-1} y={-1} width={62} height={VIEW.h + 2} fill="url(#tm-e-l)" className="tm-edge" />
-          <rect x={VIEW.w - 61} y={-1} width={62} height={VIEW.h + 2} fill="url(#tm-e-r)" className="tm-edge" />
-          <rect x={-1} y={-1} width={VIEW.w + 2} height={50} fill="url(#tm-e-t)" className="tm-edge" />
-          <rect x={-1} y={VIEW.h - 41} width={VIEW.w + 2} height={42} fill="url(#tm-e-b)" className="tm-edge" />
-          {ZONES.map((z) => (
+          <path d={`M-3000 -3000H4000V4000H-3000Z${STATE}`} fillRule="evenodd" className="tm-outside" onClick={pick(() => onZone(null))} />
+          {ROADS.map((d, i) => <path key={i} d={d} className="tm-road" />)}
+          {SEATS.map((z) => (
             <path
               key={z.id}
               d={z.path}
@@ -166,36 +179,34 @@ export const MapView = memo(function MapView({ zoneId, villageId, filter, status
               aria-label={`${z.name}, ${stats[z.id]!.n} ${T.village}, ${stats[z.id]!.none} ${T.without}`}
               onClick={pick(() => onZone(z.id))}
               onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), onZone(z.id))}
-              onPointerMove={hint(z.name, `${stats[z.id]!.n} ${T.village} · ${stats[z.id]!.none} ${T.without}`)}
+              onPointerMove={hint(`${z.id} ${z.name}`, `${stats[z.id]!.n} ${T.village} · ${stats[z.id]!.none} ${T.without}`)}
               onPointerLeave={() => setTip(null)}
             />
           ))}
-          <path d={DISTRICT} className="tm-district" />
+          <path d={STATE} className="tm-district" />
           {VILLAGES.map((v) => {
             const st = statuses[v.id]!
             return (
-              // Reached by keyboard through the village lists, not 170 tab stops here
+              // Reached by keyboard through the village lists, not 2,000 tab stops here
               <g
                 key={v.id}
                 className="tm-pin"
                 data-status={st}
                 data-dim={(filter !== 'all' && filter !== st) || (zoneId && v.zone !== zoneId) || undefined}
-                data-still={(hero && !zoneId) || undefined}
+                data-still={!zoneId || undefined}
                 style={at(v)}
                 onClick={pick(() => onVillage(v))}
                 onPointerMove={hint(v.name, `${text(st)} · ${v.homes} ${T.homes}`)}
                 onPointerLeave={() => setTip(null)}
               >
                 <circle className="tm-pin__hit" r={hero ? 15 : 10} data-target={v.id === target ? 'pin' : undefined} />
-                <circle className="tm-pin__dot" r={st === 'connected' ? (zone ? 4 : hero ? 1.7 : 2.8) : hero && !zone ? 2.6 : 4.6} />
+                <circle className="tm-pin__dot" r={zone ? (st === 'connected' ? 4 : 4.6) : st === 'connected' ? (hero ? 0.75 : 1.1) : hero ? 1.2 : 1.8} />
               </g>
             )
           })}
-          {ZONES.filter((z) => hero || z.name !== TOWN.name).map((z) => <text key={z.id} className="tm-zlabel" data-hide={zone ? '' : undefined} style={at({ x: z.cx, y: z.cy })}>{z.name}</text>)}
+          {named.map((id) => zoneOf(id)!).map((z) => <text key={z.id} className="tm-zlabel" data-hide={zone ? '' : undefined} style={at({ x: z.cx, y: z.cy })}>{z.name}</text>)}
           {labels.map(({ v, left }) => <text key={v.id} className="tm-vlabel" data-status={statuses[v.id]} style={at(v)}><tspan x={left ? -10 : 10} y={4} textAnchor={left ? 'end' : 'start'}>{shortName(v.name)}</tspan></text>)}
-          {!zone && !hero && (
-            <g className="tm-town" style={at(TOWN)}><rect x={-4} y={-4} width={8} height={8} /><text x={10} y={4}>{TOWN.name}</text></g>
-          )}
+          {!zone && CITIES.map((c) => <g key={c.name} className="tm-town" style={at(c)}><rect x={-3} y={-3} width={6} height={6} /><text x={c.left ? -9 : 9} y={4} textAnchor={c.left ? 'end' : 'start'}>{c.name}</text></g>)}
           {village && (
             <g className="tm-here" style={at(village)} key={village.id}>
               {statuses[village.id] === 'connected' && (
@@ -222,7 +233,7 @@ export const MapView = memo(function MapView({ zoneId, villageId, filter, status
           </div>
           <button type="button" className="tm-locate" aria-label={T.reset} onClick={() => (setLive(false), setView(HOME), onZone(null))}><Navigation size={18} strokeWidth={1.6} /></button>
           {village && <div className="tm-coords">{coords(village)}</div>}
-          <div className="tm-credit">© OpenStreetMap contributors · SRTM</div>
+          <div className="tm-credit">© OpenStreetMap contributors · SRTM · MECo · {T.sample}</div>
           <div className="tm-tip" data-on={tip ? '' : undefined} style={lastTip.current ? { transform: `translate(${lastTip.current.x + 14}px, ${lastTip.current.y + 14}px)` } : undefined} aria-hidden>
             <strong>{lastTip.current?.a}</strong><span>{lastTip.current?.b}</span>
           </div>

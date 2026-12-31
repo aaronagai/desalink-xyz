@@ -12,7 +12,7 @@ export function loadKit() {
     const ok = typeof DecompressionStream !== 'undefined' && !!document.createElement('canvas').getContext('webgl2')
     if (!ok) return done(null)
     const s = document.createElement('script')
-    s.src = '/js/scene.js?v=1'
+    s.src = '/js/scene.js?v=2'
     s.onload = () => done((window as unknown as { __tmScene?: SceneKit }).__tmScene ?? null)
     s.onerror = () => done(null)
     document.head.appendChild(s)

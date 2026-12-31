@@ -1,13 +1,16 @@
-import { VIEW, ZONES, VILLAGES as RAW } from './geo'
+import { PLACES, SEATS, VIEW } from './geo'
 
-// Data, copy and live readings for the Terminal. Village statuses, household
-// counts and every reading are illustrative; places and coordinates are real.
+// Data, copy and live readings for the Terminal. Constituencies, places and
+// coordinates are real; village statuses, household counts and every reading
+// are illustrative.
 
 export type Status = 'connected' | 'none' | 'scheduled'
-export type Village = Omit<(typeof RAW)[number], 'status' | 'mbps'> & { status: Status; mbps: number | null }
+/** `zone` is the constituency's code, such as N.23. `mbps` is null without coverage. */
+export type Village = { id: string; name: string; x: number; y: number; zone: string; homes: number; status: Status; mbps: number | null; km: number }
+export type Seat = (typeof SEATS)[number]
 export type Filter = 'all' | 'none' | 'scheduled'
 export type Metric = 'ping' | 'latency' | 'power' | 'throughput'
-/** One page of the column. `v` is a village id; without it the page is about the district. */
+/** One page of the column. `v` is a village id; without it the page is about the whole state. */
 export type Screen =
   | { k: 'home' }
   | { k: 'zones' }
@@ -19,18 +22,25 @@ export type Screen =
   | { k: 'speed'; v: string }
   | { k: 'plan' }
 
-export const VILLAGES = RAW as unknown as Village[]
-export const villageOf = (id?: string | null) => VILLAGES.find((v) => v.id === id) ?? null
-export const zoneOf = (id?: string | null) => ZONES.find((z) => z.id === id) ?? null
-export const shortName = (n: string) => n.replace(/^Kampung /, 'Kg ')
-export const coords = (v: { x: number; y: number }) =>
-  `${(1.4 - (v.y / VIEW.h) * 0.57).toFixed(4)}°N ${(110.36 + (v.x / VIEW.w) * 0.68).toFixed(4)}°E`
+export const VILLAGES: Village[] = PLACES.map(([name, x, y, z, homes, mbps, km], i) => ({ id: `v${i}`, name, x, y, zone: SEATS[z]!.id, homes, status: mbps ? 'connected' : 'none', mbps: mbps || null, km }))
+const byId = new Map(VILLAGES.map((v) => [v.id, v]))
+const bySeat = new Map<string, Village[]>(SEATS.map((z) => [z.id, []]))
+VILLAGES.forEach((v) => bySeat.get(v.zone)!.push(v))
+export const villageOf = (id?: string | null) => (id && byId.get(id)) || null
+export const zoneOf = (id?: string | null) => SEATS.find((z) => z.id === id) ?? null
+export const villagesIn = (id: string) => bySeat.get(id)!
+export const shortName = (n: string) => n.replace(/^Kampung /, 'Kg ').replace(/^Rumah /, 'Rh ')
+const merc = (lat: number) => Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360))
+export const coords = (v: { x: number; y: number }) => {
+  const [a, b] = [merc(VIEW.lat[1]!), merc(VIEW.lat[0]!)], m = a - (v.y / VIEW.h) * (a - b)
+  return `${(((2 * Math.atan(Math.exp(m)) - Math.PI / 2) * 180) / Math.PI).toFixed(4)}°N ${(VIEW.lon[0]! + (v.x / VIEW.w) * (VIEW.lon[1]! - VIEW.lon[0]!)).toFixed(4)}°E`
+}
 export const fmt = (n: number) => Math.round(n).toLocaleString('en-US')
 
 const EN = {
-  app: 'Desalink Terminal', district: 'Serian district', close: 'Close', back: 'Back',
+  app: 'Desalink Terminal', state: 'Sarawak', close: 'Close', back: 'Back',
   online: 'Online', offline: 'Not installed', scheduled: 'Scheduled',
-  villages: 'Villages', village: 'villages', homes: 'homes', households: 'Households', coverage: 'Coverage', zones: 'zones',
+  villages: 'Villages', village: 'villages', homes: 'homes', households: 'Households', coverage: 'Coverage', zones: 'Constituencies', seats: 'seats', toConnect: 'to connect', searchSeats: 'Search constituencies', noSeat: 'No constituencies found', emptyTitle: 'No villages mapped yet', emptyBody: 'Send us a list of villages in this constituency to see them here.', sample: 'Sample data',
   statistics: 'Statistics', speedTest: 'Speed test', plan: 'Rollout plan', planEmpty: 'No villages added', unavailable: 'No Starlink installed',
   ping: 'Ping success', latency: 'Latency', power: 'Power draw', throughput: 'Throughput', outages: 'Outages',
   noOutages: 'No outages >2s in the last 2 minutes',
@@ -42,20 +52,20 @@ const EN = {
   aboutLatency: 'Latency is how long, in milliseconds, a request takes to go to the internet and back. High latency shows up first in video calls.',
   aboutPower: 'The power a Starlink uses. It matters most in villages running on solar or a generator.',
   aboutThroughput: 'The data being downloaded right now. It rises when people are online, so a low number is not a slow connection.',
-  gapTitle: (n: number) => `${n} villages without coverage`, gapBody: (h: string) => `${h} homes in Serian district have no Starlink yet.`, gapBtn: 'See villages',
+  gapTitle: (n: number) => `${fmt(n)} villages without coverage`, gapBody: (h: string) => `${h} homes across Sarawak have no Starlink yet.`, gapBtn: 'See villages',
   all: 'All', none: 'No coverage', search: 'Search villages', noMatch: 'No villages found', clear: 'Clear search',
   offTitle: 'No Starlink here yet', offBody: (h: number, km: number) => `${h} homes have no coverage. The nearest road is ${km}\u00a0km away.`,
   add: 'Add to rollout plan', viewPlan: 'View rollout plan', remove: 'Remove from plan', inPlan: 'In plan',
   soonTitle: 'Installation scheduled', onSite: 'Technicians on site within 24–48 hours.',
-  details: 'Details', road: 'To nearest road', zone: 'Zone', location: 'Location',
+  details: 'Details', road: 'To nearest road', zone: 'Constituency', location: 'Location',
   send: 'Send request', sent: 'Request sent', done: 'Done', browse: 'See villages without coverage', planHint: 'Add a village to start the plan.',
   start: 'Start speed test', again: 'Test again', testing: 'Testing', toSky: 'Village to Starlink', toNet: 'Starlink to internet', download: 'Download', upload: 'Upload',
-  reset: 'Show whole district', zoomIn: 'Zoom in', see2d: 'View from above', see3d: 'View in 3D', turnDish: 'Starlink dish and router. Use the arrow keys to turn it.', zoomOut: 'Zoom out', without: 'without coverage', covered: 'Fully covered', filter: 'Filter villages',
+  reset: 'Show all of Sarawak', zoomIn: 'Zoom in', see2d: 'View from above', see3d: 'View in 3D', turnDish: 'Starlink dish and router. Use the arrow keys to turn it.', zoomOut: 'Zoom out', without: 'without coverage', covered: 'Fully covered', filter: 'Filter villages',
 }
 const MS: typeof EN = {
-  app: 'Desalink Terminal', district: 'Daerah Serian', close: 'Tutup', back: 'Kembali',
+  app: 'Desalink Terminal', state: 'Sarawak', close: 'Tutup', back: 'Kembali',
   online: 'Dalam talian', offline: 'Belum dipasang', scheduled: 'Dijadualkan',
-  villages: 'Kampung', village: 'kampung', homes: 'rumah', households: 'Isi rumah', coverage: 'Liputan', zones: 'zon',
+  villages: 'Kampung', village: 'kampung', homes: 'rumah', households: 'Isi rumah', coverage: 'Liputan', zones: 'Kawasan DUN', seats: 'kerusi', toConnect: 'belum dipasang', searchSeats: 'Cari kawasan', noSeat: 'Tiada kawasan ditemui', emptyTitle: 'Belum ada kampung dipetakan', emptyBody: 'Hantar senarai kampung di kawasan ini kepada kami untuk melihatnya di sini.', sample: 'Data contoh',
   statistics: 'Statistik', speedTest: 'Ujian kelajuan', plan: 'Pelan pelaksanaan', planEmpty: 'Belum ada kampung', unavailable: 'Starlink belum dipasang',
   ping: 'Kejayaan ping', latency: 'Kependaman', power: 'Guna kuasa', throughput: 'Trafik', outages: 'Gangguan',
   noOutages: 'Tiada gangguan >2s dalam 2 minit lalu',
@@ -67,15 +77,15 @@ const MS: typeof EN = {
   aboutLatency: 'Kependaman ialah masa, dalam milisaat, untuk satu permintaan pergi ke internet dan kembali. Kesannya paling terasa dalam panggilan video.',
   aboutPower: 'Kuasa yang digunakan oleh Starlink. Ini paling penting di kampung yang bergantung pada solar atau generator.',
   aboutThroughput: 'Data yang sedang dimuat turun. Ia naik apabila orang ramai dalam talian, jadi angka rendah bukan bermakna sambungan perlahan.',
-  gapTitle: (n) => `${n} kampung tanpa liputan`, gapBody: (h) => `${h} rumah di daerah Serian belum ada Starlink.`, gapBtn: 'Lihat kampung',
+  gapTitle: (n) => `${fmt(n)} kampung tanpa liputan`, gapBody: (h) => `${h} rumah di seluruh Sarawak belum ada Starlink.`, gapBtn: 'Lihat kampung',
   all: 'Semua', none: 'Tiada liputan', search: 'Cari kampung', noMatch: 'Tiada kampung ditemui', clear: 'Kosongkan carian',
   offTitle: 'Belum ada Starlink di sini', offBody: (h, km) => `${h} rumah tiada liputan. Jalan terdekat ${km}\u00a0km jauhnya.`,
   add: 'Tambah ke pelan', viewPlan: 'Lihat pelan', remove: 'Buang daripada pelan', inPlan: 'Dalam pelan',
   soonTitle: 'Pemasangan dijadualkan', onSite: 'Juruteknik tiba dalam 24–48 jam.',
-  details: 'Butiran', road: 'Ke jalan terdekat', zone: 'Zon', location: 'Lokasi',
+  details: 'Butiran', road: 'Ke jalan terdekat', zone: 'Kawasan DUN', location: 'Lokasi',
   send: 'Hantar permohonan', sent: 'Permohonan dihantar', done: 'Selesai', browse: 'Lihat kampung tanpa liputan', planHint: 'Tambah kampung untuk memulakan pelan.',
   start: 'Mula ujian', again: 'Uji semula', testing: 'Menguji', toSky: 'Kampung ke Starlink', toNet: 'Starlink ke internet', download: 'Muat turun', upload: 'Muat naik',
-  reset: 'Lihat seluruh daerah', zoomIn: 'Zum masuk', see2d: 'Lihat dari atas', see3d: 'Lihat dalam 3D', turnDish: 'Piring dan penghala Starlink. Guna kekunci anak panah untuk memusingkannya.', zoomOut: 'Zum keluar', without: 'tanpa liputan', covered: 'Liputan penuh', filter: 'Tapis kampung',
+  reset: 'Lihat seluruh Sarawak', zoomIn: 'Zum masuk', see2d: 'Lihat dari atas', see3d: 'Lihat dalam 3D', turnDish: 'Piring dan penghala Starlink. Guna kekunci anak panah untuk memusingkannya.', zoomOut: 'Zum keluar', without: 'tanpa liputan', covered: 'Liputan penuh', filter: 'Tapis kampung',
 }
 export const T = typeof document !== 'undefined' && document.documentElement.lang.toLowerCase().startsWith('ms') ? MS : EN
 

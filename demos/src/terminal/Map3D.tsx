@@ -1,18 +1,17 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { Minus, Navigation2, Plus } from 'lucide-react'
-import { DISTRICT, RIVERS, ROADS_MAJOR, ROADS_MINOR, TOWN, VIEW, ZONES } from './geo'
-import { T, VILLAGES, coords, shortName, villageOf, zoneOf, type Status } from './model'
+import { ROADS, SEATS, STATE, VIEW } from './geo'
+import { T, VILLAGES, coords, shortName, villageOf, villagesIn, zoneOf, type Status, type Village } from './model'
 import type { TerrainView } from './scene/terrain'
 import { loadKit } from './kit'
-import { MapView, type MapProps } from './MapView'
+import { CITIES, MapView, nameSeats, type MapProps } from './MapView'
 
-// The map of every village, on a model of Serian's real terrain. Drag turns
-// it, scroll or pinch zooms, Shift-drag or two fingers move it; click a zone
-// or a village to go there. Dots, names and the marker are SVG laid over the
-// model and moved with it, so they stay sharp.
+// The map: Sarawak's 82 constituencies on a model of its real terrain. Drag
+// turns it, scroll or pinch zooms, Shift-drag or two fingers move it; click a
+// constituency to lift it out, then a village to open it. Village dots are
+// painted on a canvas over the model; names and the marker are SVG.
 
-const GEO = { view: VIEW, district: DISTRICT, zones: ZONES, rivers: RIVERS, major: ROADS_MAJOR, minor: ROADS_MINOR }
-const PIN = VILLAGES.map((v) => [v.x, v.y] as [number, number])
+const GEO = { view: VIEW, state: STATE, seats: SEATS, roads: ROADS }
 
 export const Map3D = memo(function Map3D(props: MapProps) {
   const { zoneId, villageId, filter, statuses, hero, target, onZone, onVillage } = props
@@ -25,15 +24,55 @@ export const Map3D = memo(function Map3D(props: MapProps) {
   const [tip, setTip] = useState<{ a: string; b: string; x: number; y: number } | null>(null)
   const lastTip = useRef(tip)
   if (tip) lastTip.current = tip
-  const pins = useRef<(SVGGElement | null)[]>([])
+  const dots = useRef<HTMLCanvasElement>(null)
+  const aim = useRef<SVGGElement>(null)
+  const hot = useRef<Village | null>(null)
+  const [named, setNamed] = useState<string[]>([])
   const names = useRef<Record<string, SVGGElement | null>>({})
-  const zones = useRef<(SVGGElement | null)[]>([])
+  const zones = useRef<Record<string, SVGGElement | null>>({})
   const here = useRef<SVGGElement>(null)
-  const town = useRef<SVGGElement>(null)
+  const cities = useRef<(SVGGElement | null)[]>([])
   const north = useRef<SVGSVGElement>(null)
   const zone = zoneOf(zoneId), village = villageOf(villageId)
   const now = useRef({ ...props, flat })
   now.current = { ...props, flat }
+
+  // Every village as a dot: white online, a red ring without coverage, blue
+  // scheduled. They grow as the view comes closer, and all but the open
+  // constituency's fall back.
+  const paint = (m: TerrainView) => {
+    const el = dots.current!, c = el.getContext('2d')!, w = box.current!.clientWidth, h = box.current!.clientHeight, r = Math.min(2, devicePixelRatio || 1)
+    if (el.width !== Math.round(w * r) || el.height !== Math.round(h * r)) {
+      el.width = Math.round(w * r)
+      el.height = Math.round(h * r)
+    }
+    c.setTransform(r, 0, 0, r, 0, 0)
+    c.clearRect(0, 0, w, h)
+    const { zoneId: z, filter: f, statuses: st, hero: small, villageId: open } = now.current
+    const wide = Math.max(0, Math.min(1, Math.log(m.scale / (small ? 0.7 : 1.5)) / Math.log(12))), far = 1 - 0.86 * m.focused
+    for (const pass of ['connected', 'none', 'scheduled'] as Status[]) {
+      const on = pass === 'connected'
+      for (const v of VILLAGES) {
+        if (st[v.id] !== pass || v.id === open) continue
+        // The open constituency's dots are full size however far away it is seen from
+        const mine = v.zone === z, near = mine ? Math.max(wide, m.focused) : wide
+        const size = on ? (small ? 0.75 : 1.05) + near * 2.9 : (small ? 1.2 : 1.8) + near * 2.8
+        const p = m.project(v.x, v.y)
+        if (p[0] < -8 || p[1] < -8 || p[0] > w + 8 || p[1] > h + 8) continue
+        c.globalAlpha = (z && !mine ? far * 0.8 : f !== 'all' && f !== pass ? 0.12 : mine && m.hidden(v.x, v.y) ? 0.25 : on ? 0.75 + near * 0.25 : 1)
+        c.beginPath()
+        c.arc(p[0], p[1], v === hot.current ? size * 1.5 : size, 0, 7)
+        c.fillStyle = on ? '#fff' : pass === 'scheduled' ? '#4a8af4' : near > 0.35 ? '#000' : '#f0503c'
+        c.fill()
+        if (!on && near > 0.35) {
+          c.lineWidth = pass === 'none' ? 2.2 : 1.5
+          c.strokeStyle = pass === 'none' ? '#f0503c' : '#fff'
+          c.stroke()
+        }
+      }
+    }
+    c.globalAlpha = 1
+  }
 
   const place = () => {
     const m = gl.current
@@ -43,18 +82,18 @@ export const Map3D = memo(function Map3D(props: MapProps) {
       const p = m.project(x, y)
       el.setAttribute('transform', `translate(${p[0].toFixed(1)} ${p[1].toFixed(1)})`)
     }
-    PIN.forEach(([x, y], i) => {
-      const el = pins.current[i]
-      if (!el) return
-      put(el, x, y)
-      el.toggleAttribute('data-behind', m.hidden(x, y))
-    })
+    paint(m)
+    const t = villageOf(now.current.target)
+    if (t) put(aim.current, t.x, t.y)
     for (const [id, el] of Object.entries(names.current)) {
       const v = villageOf(id)
       if (v) put(el, v.x, v.y)
     }
-    ZONES.forEach((z, i) => put(zones.current[i], z.cx, z.cy))
-    put(town.current, TOWN.x, TOWN.y)
+    for (const [id, el] of Object.entries(zones.current)) {
+      const z = zoneOf(id)
+      if (z) put(el, z.cx, z.cy)
+    }
+    CITIES.forEach((c, i) => put(cities.current[i], c.x, c.y))
     const v = villageOf(now.current.villageId)
     if (v) put(here.current, v.x, v.y)
     north.current?.style.setProperty('transform', `rotate(${(m.yaw * 180) / Math.PI}deg)`)
@@ -65,13 +104,17 @@ export const Map3D = memo(function Map3D(props: MapProps) {
     const m = gl.current, { zoneId: z, villageId: open, statuses: st, hero: h } = now.current
     if (!m) return
     setMoving(false)
-    if (!z) return setLabels([])
-    const w = box.current!.clientWidth, taken: number[][] = [], out: { id: string; left: boolean }[] = [], o = villageOf(open)
+    const w = box.current!.clientWidth
+    if (!z) {
+      setNamed(nameSeats((x, y) => m.project(x, y), w, box.current!.clientHeight, !!h))
+      return setLabels([])
+    }
+    const taken: number[][] = [], out: { id: string; left: boolean }[] = [], o = villageOf(open)
     if (o) {
       const [x, y] = m.project(o.x, o.y), half = o.name.length * 4
       taken.push([x - 22, y - 22, x + 22, y + 22], [x - half, y + 14, x + half, y + 42])
     }
-    for (const v of VILLAGES.filter((n) => n.zone === z && n.id !== open).sort((a, b) => (st[a.id] === 'none' ? 0 : 1) - (st[b.id] === 'none' ? 0 : 1))) {
+    for (const v of villagesIn(z).filter((n) => n.id !== open).sort((a, b) => (st[a.id] === 'none' ? 0 : 1) - (st[b.id] === 'none' ? 0 : 1))) {
       const [px, y] = m.project(v.x, v.y), len = shortName(v.name).length * 6.6 + 6
       const left = px + 9 + len > w - (h ? 6 : 76), x = left ? px - 9 - len : px + 9, r = [x, y - 8, x + len, y + 9]
       if (x < 4 || m.hidden(v.x, v.y) || taken.some((t) => r[0]! < t[2]! && r[2]! > t[0]! && r[1]! < t[3]! && r[3]! > t[1]!)) continue
@@ -108,15 +151,16 @@ export const Map3D = memo(function Map3D(props: MapProps) {
   useEffect(() => {
     const v = villageOf(villageId)
     setTip(null)
-    gl.current?.look(ZONES.findIndex((z) => z.id === zoneId), v ? [v.x, v.y] : null, hero ? { t: 104, b: 52, x: 12, tilt: zoneId ? 1.02 : 1.12, turn: zoneId ? -0.12 : -0.06 } : { t: 96, b: 70, x: 44 })
+    gl.current?.look(SEATS.findIndex((z) => z.id === zoneId), v ? [v.x, v.y] : null, hero ? { t: 104, b: 52, x: 12, tilt: zoneId ? 1.02 : 1.05, turn: zoneId ? -0.12 : 0.06 } : { t: 96, b: 70, x: 44, turn: zoneId ? -0.22 : 0.08 })
   }, [state, zoneId, villageId, hero])
   useEffect(() => gl.current?.setFlat(flat), [flat])
   useEffect(place) // newly drawn names and markers take their places
+  useEffect(() => { gl.current?.redraw() }, [filter])
   useEffect(() => { if (!moving) nameThem() }, [statuses, villageId]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const text = (st: Status) => (st === 'connected' ? T.online : st === 'scheduled' ? T.scheduled : T.none)
-  const counts = useMemo(() => ZONES.map((z) => {
-    const vs = VILLAGES.filter((v) => v.zone === z.id)
+  const counts = useMemo(() => SEATS.map((z) => {
+    const vs = villagesIn(z.id)
     return { n: vs.length, none: vs.filter((v) => statuses[v.id] === 'none').length }
   }), [statuses])
   const latest = useRef(counts)
@@ -136,18 +180,23 @@ export const Map3D = memo(function Map3D(props: MapProps) {
     // The village under a point, then the zone
     const find = (x: number, y: number, touch: boolean) => {
       const { zoneId: z, hero: h, filter: f, statuses: st } = now.current
-      if (!(h && !z)) {
-        let best = touch ? 26 : 12, hit = -1
-        PIN.forEach(([px, py], i) => {
-          const v = VILLAGES[i]!
-          if ((touch && z && v.zone !== z) || (f !== 'all' && st[v.id] !== f)) return
-          const p = m.project(px, py), d = Math.hypot(p[0] - x, p[1] - y)
-          if (d < best && !m.hidden(px, py)) (best = d), (hit = i)
-        })
-        if (hit >= 0) return { v: VILLAGES[hit]! }
+      // From afar the dots are too close to tell apart: a click means the constituency
+      if (z || (!h && m.scale > 9)) {
+        let best = touch ? 26 : 12, hit: Village | null = null
+        for (const v of z ? villagesIn(z) : VILLAGES) {
+          if (f !== 'all' && st[v.id] !== f) continue
+          const p = m.project(v.x, v.y), d = Math.hypot(p[0] - x, p[1] - y)
+          if (d < best && !m.hidden(v.x, v.y)) (best = d), (hit = v)
+        }
+        if (hit) return { v: hit }
       }
       const p = m.pick(x, y), i = p ? m.zoneAt(...p) : -1
       return { z: i }
+    }
+    const light = (v: Village | null) => {
+      if (hot.current === v) return
+      hot.current = v
+      paint(m)
     }
     const control = (e: Event) => !!(e.target as Element).closest('button')
     const down = (e: PointerEvent) => {
@@ -176,10 +225,10 @@ export const Map3D = memo(function Map3D(props: MapProps) {
         el.dataset.over = f.v || (f.z ?? -1) >= 0 ? '' : undefined!
         if (!(f.v || (f.z ?? -1) >= 0)) delete el.dataset.over
         m.hover(f.v ? -1 : (f.z ?? -1))
-        pins.current.forEach((g, i) => g?.toggleAttribute('data-hover', VILLAGES[i] === f.v))
+        light(f.v ?? null)
         const x = Math.min(p.x, el.clientWidth - 230), y = Math.min(p.y, el.clientHeight - 80)
         if (f.v) setTip({ a: f.v.name, b: `${text(now.current.statuses[f.v.id]!)} · ${f.v.homes} ${T.homes}`, x, y })
-        else if (f.z! >= 0 && ZONES[f.z!]!.id !== now.current.zoneId) setTip({ a: ZONES[f.z!]!.name, b: `${latest.current[f.z!]!.n} ${T.village} · ${latest.current[f.z!]!.none} ${T.without}`, x, y })
+        else if (f.z! >= 0 && SEATS[f.z!]!.id !== now.current.zoneId) setTip({ a: `${SEATS[f.z!]!.id} ${SEATS[f.z!]!.name}`, b: latest.current[f.z!]!.n ? `${latest.current[f.z!]!.n} ${T.village} · ${latest.current[f.z!]!.none} ${T.without}` : T.emptyTitle, x, y })
         else setTip(null)
         return
       }
@@ -225,8 +274,7 @@ export const Map3D = memo(function Map3D(props: MapProps) {
       if (e.button === 2) return
       const p = local(e), f = find(p.x, p.y, e.pointerType !== 'mouse')
       if (f.v) return onVillage(f.v)
-      if (f.z === -2) return
-      if (f.z! >= 0) onZone(ZONES[f.z!]!.id)
+      if (f.z! >= 0) onZone(SEATS[f.z!]!.id)
       else if (!now.current.hero) onZone(null)
     }
     const wheel = (e: WheelEvent) => {
@@ -235,7 +283,7 @@ export const Map3D = memo(function Map3D(props: MapProps) {
       const p = local(e)
       m.zoom(Math.exp(-Math.max(-60, Math.min(60, e.deltaY)) * (e.ctrlKey ? 0.018 : 0.006)), p.x, p.y)
     }
-    const leave = () => (setTip(null), m.hover(-1), pins.current.forEach((g) => g?.removeAttribute('data-hover')))
+    const leave = () => (setTip(null), m.hover(-1), light(null))
     const menu = (e: Event) => e.preventDefault()
     el.addEventListener('pointerdown', down)
     el.addEventListener('pointermove', move)
@@ -258,31 +306,19 @@ export const Map3D = memo(function Map3D(props: MapProps) {
   if (state === 'none') return <MapView {...props} />
   return (
     <div className="tm-map tm-map--3d" ref={box} data-on={state === 'on' || undefined} data-hero={hero || undefined} data-moving={moving || undefined}>
+      <canvas className="tm-dots" ref={dots} aria-hidden />
       <svg className="tm-over" aria-hidden>
         <defs>
           <linearGradient id="tm-ray" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stopColor="#fff" stopOpacity="0" /><stop offset="0.5" stopColor="#fff" stopOpacity="0.7" /><stop offset="1" stopColor="#fff" /></linearGradient>
           <filter id="tm-ray-b" x="-40" y="-700" width="80" height="740" filterUnits="userSpaceOnUse"><feGaussianBlur stdDeviation="5" /></filter>
         </defs>
-        {VILLAGES.map((v, i) => {
-          const st = statuses[v.id]!
-          return (
-            <g
-              key={v.id}
-              ref={(el) => { pins.current[i] = el }}
-              className="tm-pin"
-              data-status={st}
-              data-still={(hero && !zoneId) || undefined}
-              data-dim={(filter !== 'all' && filter !== st) || (zoneId && v.zone !== zoneId) || undefined}
-            >
-              {v.id === target && <circle r={9} fill="transparent" data-target="pin" />}
-              <circle className="tm-pin__dot" r={st === 'connected' ? (zone ? 4 : hero ? 1.7 : 2.8) : hero && !zone ? 2.6 : 4.6} />
-            </g>
-          )
-        })}
-        {ZONES.map((z, i) => (hero || z.name !== TOWN.name) && (
-          <g key={z.id} ref={(el) => { zones.current[i] = el }}><text className="tm-zlabel" data-hide={zone ? '' : undefined}>{z.name}</text></g>
+        {target && <g ref={aim}><circle r={9} fill="transparent" data-target="pin" /></g>}
+        {named.map((id) => (
+          <g key={id} ref={(el) => { if (el) zones.current[id] = el; else delete zones.current[id] }}><text className="tm-zlabel" data-hide={zone ? '' : undefined}>{zoneOf(id)!.name}</text></g>
         ))}
-        {!hero && <g ref={town}><g className="tm-town" data-hide={zone ? '' : undefined}><rect x={-4} y={-4} width={8} height={8} /><text x={10} y={4}>{TOWN.name}</text></g></g>}
+        {CITIES.map((c, i) => (
+          <g key={c.name} ref={(el) => { cities.current[i] = el }}><g className="tm-town" data-hide={zone ? '' : undefined}><rect x={-3} y={-3} width={6} height={6} /><text x={c.left ? -9 : 9} y={4} textAnchor={c.left ? 'end' : 'start'}>{c.name}</text></g></g>
+        ))}
         {zone && labels.map(({ id, left }) => (
           <g key={id} ref={(el) => { if (el) names.current[id] = el; else delete names.current[id] }}>
             <text className="tm-vlabel" data-status={statuses[id]} x={left ? -10 : 10} y={4} textAnchor={left ? 'end' : 'start'}>{shortName(villageOf(id)!.name)}</text>
@@ -316,7 +352,7 @@ export const Map3D = memo(function Map3D(props: MapProps) {
           </div>
           <button type="button" className="tm-locate" aria-label={T.reset} onClick={() => (onZone(null), gl.current?.reset())}><Navigation2 ref={north} size={18} strokeWidth={1.6} /></button>
           {village && <div className="tm-coords">{coords(village)}</div>}
-          <div className="tm-credit">© OpenStreetMap contributors · SRTM</div>
+          <div className="tm-credit">© OpenStreetMap contributors · SRTM · MECo · {T.sample}</div>
           <div className="tm-tip" data-on={tip ? '' : undefined} style={lastTip.current ? { transform: `translate(${lastTip.current.x + 14}px, ${lastTip.current.y + 14}px)` } : undefined} aria-hidden>
             <strong>{lastTip.current?.a}</strong><span>{lastTip.current?.b}</span>
           </div>
